@@ -18,8 +18,10 @@
 4. Abre la app: la versión por defecto es **🤖 V8** (con acceso integrado a **Alta de Fotos**). Las versiones **V7**, **V6** y **V1** siguen disponibles en el selector superior como respaldo.
 5. Prueba: escribe un SKU → debe llenar tipo y medidas → sube una foto → GENERAR.
 
-## Plan gratuito
-El servicio se duerme tras ~15 min sin uso y tarda ~30–60 s en despertar. Es normal.
+## Plan gratuito y ahorro de ancho de banda
+- El servicio se duerme tras ~15 min sin uso y tarda ~30–60 s en despertar. Es normal.
+- **Optimización de tráfico (plan Hobby 5 GB/mes):** el botón **🖼️ Copiar foto** en V8 y V7 sirve la foto completa bajo demanda mediante `/media/...` de Streamlit (con caché LRU en el navegador) en lugar de re-enviar Base64 en cada clic, y la cola compartida de Alta de Fotos refresca cada 60 s.
+- **Alternativa gratuita sin tope de 5 GB:** si prefieres no depender del límite de ancho de banda de Render Hobby, sigue la guía rápida en [`STREAMLIT_CLOUD_DEPLOY.md`](./STREAMLIT_CLOUD_DEPLOY.md).
 
 ## ⚠️ Seguridad pendiente
 `oauth_client.json` y `GOOGLE_OAUTH_CREDENTIALS.json` están en el historial de un repo **público**, aunque `.gitignore` los lista (ya estaban versionados). Para cerrarlo:

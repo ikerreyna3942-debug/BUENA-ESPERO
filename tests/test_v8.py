@@ -1530,7 +1530,11 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
         allowed = {
             "main.py",
             "RENDER_DEPLOY.md",
+            "STREAMLIT_CLOUD_DEPLOY.md",
             "modules/prompt_studio_v8.py",
+            "modules/alta_fotos_hub.py",
+            "modules/ui_helpers.py",
+            "scripts/print_render_env.py",
             "services/ai_prompt_service_v8.py",
             "services/fabric_composer_v8.py",
             "services/observability.py",

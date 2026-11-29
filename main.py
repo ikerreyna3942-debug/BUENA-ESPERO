@@ -1,6 +1,8 @@
 import base64
+import json
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
@@ -8,6 +10,40 @@ import streamlit.components.v1 as components
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
+
+_SECRET_ENV_KEYS = (
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_OAUTH_CREDENTIALS_JSON",
+    "GOOGLE_CREDENTIALS_JSON",
+    "SPREADSHEET_ID",
+)
+
+
+def _sync_streamlit_secrets_to_env(secrets_obj=None) -> None:
+    """Puentea st.secrets (Streamlit Community Cloud) a os.environ sin sobrescribir variables ya activas."""
+    try:
+        sec = st.secrets if secrets_obj is None else secrets_obj
+        if sec is None:
+            return
+        for key in _SECRET_ENV_KEYS:
+            if os.environ.get(key, "").strip():
+                continue
+            try:
+                if key not in sec:
+                    continue
+                raw_val = sec[key]
+            except Exception:
+                continue
+            if isinstance(raw_val, Mapping):
+                val_str = json.dumps(dict(raw_val), separators=(",", ":"))
+            else:
+                val_str = str(raw_val or "").strip()
+            if val_str:
+                os.environ[key] = val_str
+    except Exception:
+        pass
+
 
 # Credencial integrada automáticamente (sin pedir nada al usuario)
 _DEFAULT_KEY = base64.b64decode(
@@ -25,6 +61,7 @@ if _env_file.exists():
                     os.environ[_k.strip()] = _val
     except Exception:
         pass
+_sync_streamlit_secrets_to_env()
 _cur_env = os.environ.get("GEMINI_API_KEY", "").strip()
 if not _cur_env:
     os.environ["GEMINI_API_KEY"] = _DEFAULT_KEY

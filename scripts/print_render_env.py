@@ -1,7 +1,10 @@
 """Imprime el valor de GOOGLE_OAUTH_CREDENTIALS_JSON en una sola línea,
-listo para pegar en Render > Environment. Léelo tú, no lo compartas ni lo subas a Git.
+listo para pegar en Render > Environment o en Streamlit Community Cloud > Secrets.
+Léelo tú, no lo compartas ni lo subas a Git.
 
-Uso:  python scripts/print_render_env.py
+Uso:
+  python scripts/print_render_env.py              # Salida 1 línea para Render
+  python scripts/print_render_env.py --streamlit  # Bloque TOML listo para Streamlit Cloud
 """
 import json
 import sys
@@ -11,4 +14,11 @@ root = Path(__file__).resolve().parent.parent
 src = root / "GOOGLE_OAUTH_CREDENTIALS.json"
 if not src.exists():
     sys.exit("No existe GOOGLE_OAUTH_CREDENTIALS.json en la raíz del proyecto.")
-print(json.dumps(json.loads(src.read_text(encoding="utf-8")), separators=(",", ":")))
+
+compact_json = json.dumps(json.loads(src.read_text(encoding="utf-8")), separators=(",", ":"))
+if "--streamlit" in sys.argv[1:]:
+    print('GEMINI_API_KEY = "TU_API_KEY_DE_GOOGLE_AI_STUDIO"')
+    print(f"GOOGLE_OAUTH_CREDENTIALS_JSON = '{compact_json}'")
+    print('SPREADSHEET_ID = "1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg"')
+else:
+    print(compact_json)

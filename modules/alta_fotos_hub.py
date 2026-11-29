@@ -173,7 +173,7 @@ def _render_shared_staging_queue(staging_folder_id: str, staging_label: str) -> 
                                 st.error(f"No se pudo quitar {fname}")
 
     if hasattr(st, "fragment"):
-        @st.fragment(run_every=10)
+        @st.fragment(run_every=60)
         def _frag() -> None:
             _body()
 

@@ -249,7 +249,7 @@ def prepare_exact_copy_image_bytes(raw_bytes: bytes) -> tuple[bytes, str]:
                         work = bg
                     elif work.mode != "RGB":
                         work = work.convert("RGB")
-                    work.save(out, format="JPEG", quality=92, subsampling=0)
+                    work.save(out, format="JPEG", quality=88, optimize=True)
                     result = (out.getvalue(), "image/jpeg")
     except Exception:
         result = (raw_bytes[:_COPY_PASSTHROUGH_MAX_BYTES], "image/jpeg") if len(raw_bytes) > 4_000_000 else (raw_bytes, "image/jpeg")
@@ -275,6 +275,40 @@ def prepare_exact_copy_image_bytes(raw_bytes: bytes) -> tuple[bytes, str]:
             _EXACT_COPY_CACHE[sig] = result
             _EXACT_COPY_CACHE_BYTES += out_len
     return result
+
+
+def register_streamlit_media_url(
+    raw_bytes: bytes,
+    mimetype: str,
+    coordinates: str,
+    file_name: Optional[str] = None,
+) -> Optional[str]:
+    """Registra bytes en MediaFileManager de Streamlit para servirlos bajo demanda por HTTP (/media/...).
+
+    Evita re-enviar megabytes de Base64 por WebSocket en cada rerun de Streamlit.
+    Devuelve la URL relativa (ej. '/media/<hash>.png') si el runtime está activo,
+    o None en modo bare/tests para degradar limpiamente a data URI.
+    """
+    if not raw_bytes:
+        return None
+    try:
+        from streamlit.runtime import runtime as _st_rt
+
+        if not _st_rt.Runtime.exists():
+            return None
+        mgr = getattr(_st_rt.Runtime.instance(), "media_file_mgr", None)
+        if mgr is None:
+            return None
+        url = mgr.add(
+            raw_bytes,
+            mimetype,
+            coordinates,
+            file_name=file_name,
+            is_for_static_download=False,
+        )
+        return str(url) if url else None
+    except Exception:
+        return None
 
 
 def make_thumbnail_bytes(raw_bytes: bytes, max_dim: int = 480) -> bytes:
@@ -316,7 +350,7 @@ def make_thumbnail_bytes(raw_bytes: bytes, max_dim: int = 480) -> bytes:
             elif work.mode != "RGB":
                 work = work.convert("RGB")
             out = io.BytesIO()
-            work.save(out, format="JPEG", quality=80)
+            work.save(out, format="JPEG", quality=76, optimize=True)
             thumb_out = out.getvalue()
     except Exception:
         thumb_out = raw_bytes if len(raw_bytes) <= 512_000 else b""
@@ -371,12 +405,12 @@ def render_loaded_photos_strip(
         exact_bytes, exact_mime = prepare_exact_copy_image_bytes(raw_b)
         if not exact_bytes:
             continue
-        t_bytes = make_thumbnail_bytes(exact_bytes, max_dim=min(260, max(200, img_px * 2)))
+        t_bytes = make_thumbnail_bytes(exact_bytes, max_dim=min(200, max(160, img_px * 2)))
         if not t_bytes:
             continue
         b64_thumb = base64.b64encode(t_bytes).decode("ascii")
-        b64_exact = base64.b64encode(exact_bytes).decode("ascii")
-        uid = hashlib.md5(f"{key_prefix}_{idx}_{lbl}_{len(raw_b)}".encode("utf-8")).hexdigest()[:8]
+        b_hash = hashlib.sha1(raw_b[:4096] + raw_b[-4096:]).hexdigest()[:8]
+        uid = hashlib.md5(f"{key_prefix}_{idx}_{lbl}_{len(raw_b)}_{b_hash}".encode("utf-8")).hexdigest()[:8]
         btn_id = f"cpimg_{uid}"
         msg_id = f"cpmsg_{uid}"
 
@@ -386,6 +420,18 @@ def render_loaded_photos_strip(
         safe_title = clean_lbl.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
         safe_badge = (badge or "Cargada")[:34].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         js_dl = safe_dl.replace("\\", "\\\\").replace('"', '\\"')
+
+        media_url = register_streamlit_media_url(
+            exact_bytes,
+            exact_mime,
+            coordinates=f"{key_prefix}_copy_{idx}_{uid}",
+            file_name=safe_dl,
+        )
+        if media_url:
+            copy_src = media_url.replace("\\", "\\\\").replace('"', '\\"')
+        else:
+            b64_exact = base64.b64encode(exact_bytes).decode("ascii")
+            copy_src = f"data:{exact_mime};base64,{b64_exact}"
 
         card_blocks.append(
             f'<div class="thumb-card" title="{safe_badge}: {safe_title}">'
@@ -399,7 +445,7 @@ def render_loaded_photos_strip(
             f'</div>'
         )
         js_entries.append(
-            f'bindCopy("{btn_id}", "{msg_id}", "data:{exact_mime};base64,{b64_exact}", "{js_dl}");'
+            f'bindCopy("{btn_id}", "{msg_id}", "{copy_src}", "{js_dl}");'
         )
 
     if not card_blocks:
@@ -515,6 +561,59 @@ def render_loaded_photos_strip(
         <div class="strip">{"".join(card_blocks)}</div>
         <script>
         (function() {{
+            function getSharedBlobCache() {{
+                try {{
+                    var host = (window.parent && window.parent !== window) ? window.parent : window;
+                    if (!host.__buenaCopyBlobCache) host.__buenaCopyBlobCache = new Map();
+                    return host.__buenaCopyBlobCache;
+                }} catch (e) {{
+                    return null;
+                }}
+            }}
+
+            function cacheGetBlob(key) {{
+                try {{
+                    var c = getSharedBlobCache();
+                    if (!c || !c.has(key)) return null;
+                    var b = c.get(key);
+                    c.delete(key);
+                    c.set(key, b);
+                    return b;
+                }} catch (e) {{ return null; }}
+            }}
+
+            function cacheSetBlob(key, blob) {{
+                try {{
+                    var c = getSharedBlobCache();
+                    if (!c || !blob) return;
+                    if (c.has(key)) c.delete(key);
+                    c.set(key, blob);
+                    while (c.size > 12) {{
+                        var firstKey = c.keys().next().value;
+                        c.delete(firstKey);
+                    }}
+                }} catch (e) {{}}
+            }}
+
+            function resolveMediaUrl(src) {{
+                if (!src || src.indexOf("data:") === 0 || /^https?:\\/\\//i.test(src)) return src;
+                try {{
+                    if (window.parent && window.parent.document && window.parent.document.baseURI) {{
+                        return new URL(src, window.parent.document.baseURI).href;
+                    }}
+                }} catch (e1) {{}}
+                try {{
+                    if (window.parent && window.parent.location && window.parent.location.href) {{
+                        return new URL(src, window.parent.location.href).href;
+                    }}
+                }} catch (e2) {{}}
+                try {{
+                    return new URL(src, window.location.href).href;
+                }} catch (e3) {{
+                    return src;
+                }}
+            }}
+
             function decodePngDataUriSync(dataUri) {{
                 try {{
                     if (typeof dataUri !== "string" || dataUri.indexOf("data:image/png;base64,") !== 0) return null;
@@ -528,11 +627,10 @@ def render_loaded_photos_strip(
                 }}
             }}
 
-            function dataUriToPngBlob(dataUri) {{
-                var directPng = decodePngDataUriSync(dataUri);
-                if (directPng) return Promise.resolve(directPng);
+            function imageSrcToPngBlob(imgSrc) {{
                 return new Promise(function(resolve, reject) {{
                     var img = new Image();
+                    img.crossOrigin = "anonymous";
                     img.onload = function() {{
                         try {{
                             var c = document.createElement("canvas");
@@ -547,7 +645,54 @@ def render_loaded_photos_strip(
                         }} catch (e) {{ reject(e); }}
                     }};
                     img.onerror = function() {{ reject(new Error("img load failed")); }};
-                    img.src = dataUri;
+                    img.src = imgSrc;
+                }});
+            }}
+
+            function sourceToPngBlob(imgSource) {{
+                var cached = cacheGetBlob(imgSource);
+                if (cached) return Promise.resolve(cached);
+                var directPng = decodePngDataUriSync(imgSource);
+                if (directPng) {{
+                    cacheSetBlob(imgSource, directPng);
+                    return Promise.resolve(directPng);
+                }}
+                if (typeof imgSource === "string" && imgSource.indexOf("data:") === 0) {{
+                    return imageSrcToPngBlob(imgSource).then(function(b) {{
+                        cacheSetBlob(imgSource, b);
+                        return b;
+                    }});
+                }}
+                var absUrl = resolveMediaUrl(imgSource);
+                return fetch(absUrl, {{ credentials: "same-origin" }}).then(function(resp) {{
+                    if (!resp.ok) throw new Error("http_" + resp.status);
+                    return resp.blob();
+                }}).then(function(rawBlob) {{
+                    if (rawBlob && rawBlob.type === "image/png") {{
+                        cacheSetBlob(imgSource, rawBlob);
+                        return rawBlob;
+                    }}
+                    var objUrl = URL.createObjectURL(rawBlob);
+                    return imageSrcToPngBlob(objUrl).then(function(pngBlob) {{
+                        try {{ URL.revokeObjectURL(objUrl); }} catch (er) {{}}
+                        cacheSetBlob(imgSource, pngBlob);
+                        return pngBlob;
+                    }}, function(err) {{
+                        try {{ URL.revokeObjectURL(objUrl); }} catch (er2) {{}}
+                        throw err;
+                    }});
+                }});
+            }}
+
+            function blobToDataUri(blob) {{
+                return new Promise(function(resolve, reject) {{
+                    var reader = new FileReader();
+                    reader.onloadend = function() {{
+                        if (typeof reader.result === "string") resolve(reader.result);
+                        else reject(new Error("filereader_failed"));
+                    }};
+                    reader.onerror = function() {{ reject(new Error("filereader_error")); }};
+                    reader.readAsDataURL(blob);
                 }});
             }}
 
@@ -631,31 +776,40 @@ def render_loaded_photos_strip(
                 }});
             }}
 
-            function triggerFallbackDownload(dataUri, fileName) {{
+            function triggerFallbackDownload(imgSource, blob, fileName) {{
                 var a = document.createElement("a");
-                a.href = dataUri;
+                var revokeUrl = null;
+                if (blob) {{
+                    revokeUrl = URL.createObjectURL(blob);
+                    a.href = revokeUrl;
+                }} else {{
+                    a.href = resolveMediaUrl(imgSource);
+                }}
                 a.download = fileName || "foto.png";
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
+                if (revokeUrl) {{
+                    setTimeout(function() {{ try {{ URL.revokeObjectURL(revokeUrl); }} catch (e) {{}} }}, 4000);
+                }}
             }}
 
-            function bindCopy(btnId, msgId, dataUri, fileName) {{
+            function bindCopy(btnId, msgId, imgSource, fileName) {{
                 var btn = document.getElementById(btnId);
                 var msg = document.getElementById(msgId);
                 if (!btn) return;
 
-                var readyPngBlob = null;
+                var readyPngBlob = cacheGetBlob(imgSource);
 
                 btn.addEventListener("click", async function() {{
                     btn.disabled = true;
                     if (msg) msg.textContent = "Copiando foto...";
                     if (!readyPngBlob) {{
-                        readyPngBlob = decodePngDataUriSync(dataUri);
+                        readyPngBlob = cacheGetBlob(imgSource) || decodePngDataUriSync(imgSource);
                     }}
                     var activePromise = readyPngBlob
                         ? Promise.resolve(readyPngBlob)
-                        : dataUriToPngBlob(dataUri).then(function(b) {{
+                        : sourceToPngBlob(imgSource).then(function(b) {{
                             readyPngBlob = b;
                             return b;
                         }});
@@ -680,7 +834,11 @@ def render_loaded_photos_strip(
 
                         // Nivel 3: Puente postMessage al host superior (prompts.html / CREATA Suite)
                         if (!copiedImage) {{
-                            copiedImage = await requestHostBridgeCopyImage(dataUri, fileName);
+                            var resolvedBlob = readyPngBlob || await activePromise;
+                            var bridgeUri = (typeof imgSource === "string" && imgSource.indexOf("data:") === 0)
+                                ? imgSource
+                                : await blobToDataUri(resolvedBlob);
+                            copiedImage = await requestHostBridgeCopyImage(bridgeUri, fileName);
                         }}
 
                         if (copiedImage) {{
@@ -689,14 +847,16 @@ def render_loaded_photos_strip(
                                 msg.title = "Foto copiada: " + (fileName || "foto.png");
                             }}
                         }} else {{
-                            triggerFallbackDownload(dataUri, fileName);
+                            var dlBlob = readyPngBlob || await activePromise.catch(function() {{ return null; }});
+                            triggerFallbackDownload(imgSource, dlBlob, fileName);
                             if (msg) {{
                                 msg.textContent = "💾 " + (fileName || "Descargada");
                                 msg.title = "Foto descargada: " + (fileName || "foto.png");
                             }}
                         }}
                     }} catch (err) {{
-                        triggerFallbackDownload(dataUri, fileName);
+                        var errBlob = readyPngBlob || null;
+                        triggerFallbackDownload(imgSource, errBlob, fileName);
                         if (msg) {{
                             msg.textContent = "💾 " + (fileName || "Descargada");
                             msg.title = "Foto descargada: " + (fileName || "foto.png");

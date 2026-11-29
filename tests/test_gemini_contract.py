@@ -666,5 +666,92 @@ class TestVersionRetentionContract(unittest.TestCase):
             self.assertNotIn(stem, main_src, f"Stale reference {stem} in main.py")
 
 
+class TestBandwidthAndCloudDeployContract(unittest.TestCase):
+    """Verify low-bandwidth on-demand media serving, 60s staging refresh, and Streamlit Cloud secrets bridge."""
+
+    def test_v8_and_v7_strips_serve_full_copy_via_media_url_without_inlining_base64(self) -> None:
+        import modules.prompt_studio_v8 as v8_mod
+        import modules.ui_helpers as ui_mod
+        import os
+
+        # Create a high-entropy 900x900 RGB PNG (>200 KB) to measure HTML egress savings
+        raw_px = os.urandom(900 * 900 * 3)
+        im = Image.frombytes("RGB", (900, 900), raw_px)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", compress_level=1)
+        heavy_png = buf.getvalue()
+        self.assertGreater(len(heavy_png), 200_000)
+
+        captured: list[str] = []
+        orig_html = st_components.html
+        orig_v8_reg = v8_mod.register_streamlit_media_url
+        orig_ui_reg = ui_mod.register_streamlit_media_url
+        try:
+            st_components.html = lambda doc, **kw: captured.append(doc)
+            v8_mod.register_streamlit_media_url = lambda *a, **kw: "/media/test_v8_copy.png"
+            ui_mod.register_streamlit_media_url = lambda *a, **kw: "/media/test_v7_copy.png"
+            render_v8_photos_strip_76([("SOFA_HEAVY.png", heavy_png, "Image 1")], key_prefix="bw_v8")
+            render_loaded_photos_strip([("SOFA_HEAVY.png", heavy_png, "Image 1")], key_prefix="bw_v7")
+        finally:
+            st_components.html = orig_html
+            v8_mod.register_streamlit_media_url = orig_v8_reg
+            ui_mod.register_streamlit_media_url = orig_ui_reg
+
+        self.assertEqual(len(captured), 2)
+        v8_html, v7_html = captured
+        self.assertIn("/media/test_v8_copy.png", v8_html)
+        self.assertIn("/media/test_v7_copy.png", v7_html)
+        self.assertIn("__buenaCopyBlobCache", v8_html)
+        self.assertIn("__buenaCopyBlobCache", v7_html)
+        self.assertIn("sourceToPngBlob", v8_html)
+        self.assertIn("sourceToPngBlob", v7_html)
+        self.assertNotIn("data:image/png;base64,", v8_html.split("bindCopy(")[-1])
+        self.assertNotIn("data:image/png;base64,", v7_html.split("bindCopy(")[-1])
+        # Both HTML payloads must stay tiny (<40 KB) instead of embedding >260 KB base64 on every rerun
+        self.assertLess(len(v8_html), 40_000)
+        self.assertLess(len(v7_html), 40_000)
+
+    def test_alta_fotos_queue_polling_is_throttled(self) -> None:
+        alta_src = (REPO_ROOT / "modules/alta_fotos_hub.py").read_text(encoding="utf-8")
+        self.assertNotIn("run_every=10", alta_src)
+        self.assertIn("run_every=60", alta_src)
+
+    def test_streamlit_cloud_secrets_bridge_supports_strings_and_tables(self) -> None:
+        import os
+        import main as main_mod
+
+        keys = (
+            "GEMINI_API_KEY",
+            "GOOGLE_OAUTH_CREDENTIALS_JSON",
+            "GOOGLE_CREDENTIALS_JSON",
+            "SPREADSHEET_ID",
+        )
+        saved = {k: os.environ.get(k) for k in keys}
+        try:
+            for k in keys:
+                os.environ.pop(k, None)
+            os.environ["SPREADSHEET_ID"] = "KEEP_EXISTING_SHEET"
+            fake_secrets = {
+                "GEMINI_API_KEY": "test_cloud_key_value",
+                "GOOGLE_OAUTH_CREDENTIALS_JSON": {"client_id": "abc", "refresh_token": "xyz"},
+                "GOOGLE_CREDENTIALS_JSON": '{"type":"service_account","project_id":"demo"}',
+                "SPREADSHEET_ID": "SHOULD_NOT_OVERWRITE",
+            }
+            main_mod._sync_streamlit_secrets_to_env(fake_secrets)
+            self.assertEqual(os.environ.get("GEMINI_API_KEY"), "test_cloud_key_value")
+            self.assertEqual(
+                json.loads(os.environ.get("GOOGLE_OAUTH_CREDENTIALS_JSON", "{}")),
+                {"client_id": "abc", "refresh_token": "xyz"},
+            )
+            self.assertIn('"project_id":"demo"', os.environ.get("GOOGLE_CREDENTIALS_JSON", ""))
+            self.assertEqual(os.environ.get("SPREADSHEET_ID"), "KEEP_EXISTING_SHEET")
+        finally:
+            for k, val in saved.items():
+                if val is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = val
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
