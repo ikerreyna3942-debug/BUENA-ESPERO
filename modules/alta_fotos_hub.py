@@ -22,7 +22,7 @@ ODOO_DEST_FOLDERS: Dict[str, Tuple[str, str]] = {
 }
 
 SHEET_TIPOS = ["MUEBLE", "TELA", "MADERA", "SWATCH"]
-ODOO_APP_URL = "https://app-1-3y7y.onrender.com/"
+ODOO_APP_URL = "https://script.google.com/macros/s/AKfycbxK2PBx3QyzPRCf8jOyh08CfnaDHOFUVTgP18a9Nvc7Iq6Rt4Ie_ceXEA2m4CpHxUA6ng/exec"
 
 
 def is_image_filename(filename: str) -> bool:
