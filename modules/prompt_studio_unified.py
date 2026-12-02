@@ -4,7 +4,11 @@ import zipfile
 import streamlit as st
 
 from modules.sku_banner import render_sku_autofill_bar
-from modules.ui_helpers import render_copy_button
+from modules.ui_helpers import (
+    inject_drag_only_uploader_guard,
+    integrate_user_comment_into_prompt,
+    render_copy_button,
+)
 from services import unified_prompt_service as ups
 
 IMG_TYPES = ["png", "jpg", "jpeg", "webp", "bmp", "heic", "tiff"]
@@ -40,7 +44,7 @@ def _num(label, key, help_txt=None):
     return st.number_input(label, min_value=0.0, step=1.0, format="%.0f", key=key, help=help_txt)
 
 
-def _render_item(item, idx, ck, gen_id=0, show_anchor_tip=True):
+def _render_item(item, idx, ck, gen_id=0, show_anchor_tip=True, copy_photos=None):
     st.markdown(f"##### {item['icon']} {item['label']}")
     if item.get("needs_anchor") and show_anchor_tip:
         st.info(
@@ -51,11 +55,11 @@ def _render_item(item, idx, ck, gen_id=0, show_anchor_tip=True):
     with t_ais:
         txt = item.get("google_ai_studio", "")
         st.text_area("Prompt:", txt, height=230, key=f"uni_txt_ais_{idx}_{ck}_{gen_id}")
-        render_copy_button(txt, label=f"📋 Copiar {item.get('short_name', 'prompt')} (AI Studio)", key=f"uni_cp_ais_{idx}_{ck}_{gen_id}")
+        render_copy_button(txt, label=f"📋 Copiar {item.get('short_name', 'prompt')} (AI Studio)", key=f"uni_cp_ais_{idx}_{ck}_{gen_id}", photos=copy_photos)
     with t_dal:
         txt = item.get("chatgpt_dalle3", "")
         st.text_area("Prompt:", txt, height=230, key=f"uni_txt_dal_{idx}_{ck}_{gen_id}")
-        render_copy_button(txt, label=f"📋 Copiar {item.get('short_name', 'prompt')} (ChatGPT)", key=f"uni_cp_dal_{idx}_{ck}_{gen_id}")
+        render_copy_button(txt, label=f"📋 Copiar {item.get('short_name', 'prompt')} (ChatGPT)", key=f"uni_cp_dal_{idx}_{ck}_{gen_id}", photos=copy_photos)
     with st.expander("✅ Checklist: revisa la imagen que te dé la IA", expanded=False):
         for c in item.get("checklist", []):
             st.markdown(f"- {c}")
@@ -169,6 +173,14 @@ def render_prompt_studio_unified():
                 msel = st.radio("Material a cambiar:", list(MATERIAL_MODES.keys()), horizontal=True, key=f"uni_matmode_{ck}")
                 material_mode = MATERIAL_MODES[msel]
 
+            inject_drag_only_uploader_guard()
+            ref_up_v6 = st.file_uploader(
+                "🖼️ Referencias (solo ejemplos)",
+                type=IMG_TYPES,
+                accept_multiple_files=True,
+                key=f"uni_refs_{ck}",
+            )
+            ref_bytes_v6, ref_names_v6 = _read_files(ref_up_v6)
             notas = st.text_area(
                 "📝 Notas obligatorias para la IA (opcional):",
                 key=f"uni_notas_{ck}",
@@ -285,7 +297,31 @@ def render_prompt_studio_unified():
                     key=f"uni_dl_{ck}_{gen_id}",
                 )
 
+                copy_photos_v6 = []
+                for _nm, _raw in zip(m_names, m_bytes):
+                    copy_photos_v6.append((_nm, _raw))
+                if wood_bytes:
+                    copy_photos_v6.append((wood_name or "Madera.jpg", wood_bytes))
+                if fabric_bytes:
+                    copy_photos_v6.append((fabric_name or "Tela.jpg", fabric_bytes))
+                for _rn, _rb in zip(ref_names_v6, ref_bytes_v6):
+                    copy_photos_v6.append((f"Ejemplo_{_rn}", _rb))
+
                 items = res["items"]
+                for _it in items:
+                    if isinstance(_it, dict):
+                        for _pk in ("google_ai_studio", "chatgpt_dalle3"):
+                            if _it.get(_pk):
+                                _it[_pk] = integrate_user_comment_into_prompt(
+                                    _it[_pk],
+                                    user_comment=notas.strip(),
+                                    reference_names=ref_names_v6,
+                                )
+                if res.get("master_ais"):
+                    res["master_ais"] = integrate_user_comment_into_prompt(res["master_ais"], user_comment=notas.strip(), reference_names=ref_names_v6)
+                if res.get("master_dal"):
+                    res["master_dal"] = integrate_user_comment_into_prompt(res["master_dal"], user_comment=notas.strip(), reference_names=ref_names_v6)
+
                 if len(items) > 1:
                     fmt = st.radio(
                         "Formato:",
@@ -298,10 +334,10 @@ def render_prompt_studio_unified():
                         t1, t2, t3 = st.tabs(["🌐 Google AI Studio", "🤖 ChatGPT", "🎨 Midjourney"])
                         with t1:
                             st.text_area("Prompt maestro:", res["master_ais"], height=300, key=f"uni_m_ais_{ck}_{gen_id}")
-                            render_copy_button(res["master_ais"], label="📋 Copiar prompt maestro (AI Studio)", key=f"uni_cpm_ais_{ck}_{gen_id}")
+                            render_copy_button(res["master_ais"], label="📋 Copiar prompt maestro (AI Studio)", key=f"uni_cpm_ais_{ck}_{gen_id}", photos=copy_photos_v6)
                         with t2:
                             st.text_area("Prompt maestro:", res["master_dal"], height=300, key=f"uni_m_dal_{ck}_{gen_id}")
-                            render_copy_button(res["master_dal"], label="📋 Copiar prompt maestro (ChatGPT)", key=f"uni_cpm_dal_{ck}_{gen_id}")
+                            render_copy_button(res["master_dal"], label="📋 Copiar prompt maestro (ChatGPT)", key=f"uni_cpm_dal_{ck}_{gen_id}", photos=copy_photos_v6)
                         with t3:
                             st.caption("⚠️ Solo para Midjourney (Discord). No pegar en AI Studio ni ChatGPT.")
                             st.text_area("Midjourney:", res.get("midjourney", ""), height=140, key=f"uni_m_mj_{ck}_{gen_id}")
@@ -309,9 +345,9 @@ def render_prompt_studio_unified():
                         tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])
                         for idx, (tab, item) in enumerate(zip(tabs, items)):
                             with tab:
-                                _render_item(item, idx, ck, gen_id=gen_id)
+                                _render_item(item, idx, ck, gen_id=gen_id, copy_photos=copy_photos_v6)
                 else:
-                    _render_item(items[0], 0, ck, gen_id=gen_id)
+                    _render_item(items[0], 0, ck, gen_id=gen_id, copy_photos=copy_photos_v6)
 
                 ana = res.get("analysis") or {}
                 if ana:

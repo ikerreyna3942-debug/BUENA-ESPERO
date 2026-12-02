@@ -1,5 +1,5 @@
 from modules.sku_banner import render_sku_autofill_bar
-from modules.ui_helpers import render_copy_button, render_preview_image, load_drive_file_cached
+from modules.ui_helpers import inject_drag_only_uploader_guard, render_copy_button, render_preview_image, load_drive_file_cached
 import os
 import io
 import json
@@ -352,22 +352,46 @@ def render_prompt_studio():
 
 
         st.markdown("---")
+        inject_drag_only_uploader_guard()
 
         st.markdown("##### 🛋️ Foto del Mueble Original")
+        _v1_picked_mueble_bytes = None
+        _v1_picked_mueble_name = ""
+        try:
+            from modules.prompt_studio_v8 import cargar_todo_catalogo_v8, _load_catalog_item_bytes
+            _v1_muebles_cat, _, _ = cargar_todo_catalogo_v8(0)
+            _v1_m_map = {}
+            _v1_m_opts = [f"🛋️ Buscar mueble por nombre ({len(_v1_muebles_cat)})"]
+            for _mi in _v1_muebles_cat:
+                _mn = str(_mi.get("name") or _mi.get("filename") or "Mueble").strip()
+                _ms = str(_mi.get("source") or "").strip()
+                _ml = f"{_mn} · [{_ms}]" if _ms else _mn
+                if _ml not in _v1_m_map:
+                    _v1_m_map[_ml] = _mi
+                    _v1_m_opts.append(_ml)
+            _v1_sel_m = st.selectbox(
+                "Buscar mueble",
+                _v1_m_opts,
+                key=f"st_mueble_sel_v1_{st.session_state.clear_key_v1}",
+                label_visibility="collapsed",
+            )
+            if _v1_sel_m in _v1_m_map:
+                _v1_picked_mueble_bytes = _load_catalog_item_bytes(_v1_m_map[_v1_sel_m])
+                _v1_picked_mueble_name = _v1_m_map[_v1_sel_m].get("filename") or f"{_v1_m_map[_v1_sel_m].get('name', 'mueble')}.jpg"
+        except Exception:
+            pass
 
         mueble_up = st.file_uploader(
-
-            "Haz clic o arrastra foto(s) del mueble",
-
+            "Arrastra foto(s) del mueble",
             type=['png', 'jpg', 'jpeg', 'webp', 'bmp', 'heic', 'tiff'],
-
             key=f"st_mueble_v1_{st.session_state.clear_key_v1}",
-
             accept_multiple_files=True,
-
-            help="Sube una o más fotografías del mueble base a remasterizar."
-
+            help="Arrastra una o más fotografías del mueble base o selecciónalo por nombre arriba."
         )
+        if not mueble_up and _v1_picked_mueble_bytes:
+            _v1_mem_up = io.BytesIO(_v1_picked_mueble_bytes)
+            _v1_mem_up.name = _v1_picked_mueble_name
+            mueble_up = [_v1_mem_up]
 
 
 
@@ -507,6 +531,14 @@ def render_prompt_studio():
 
         st.markdown("---")
         st.markdown("##### 💬 Comentarios / Notas adicionales (Opcional)")
+        st.markdown("##### 🖼️ Fotos Referenciales (solo ejemplos)")
+        v1_refs_up = st.file_uploader(
+            "Arrastra fotos referenciales (solo ejemplos)",
+            type=['png', 'jpg', 'jpeg', 'webp', 'bmp', 'heic', 'tiff'],
+            key=f"st_refs_v1_{st.session_state.clear_key_v1}",
+            accept_multiple_files=True,
+            label_visibility="collapsed",
+        )
         notas_usuario = st.text_area(
             "Indica especificaciones o directivas para el prompt (opcional):",
             placeholder="Ej: Mantener cojines en tono marfil, respetar proporciones...",
@@ -935,20 +967,34 @@ def render_prompt_studio():
             res = st.session_state["last_studio_result"]
             v1_gid = int(st.session_state.get("v1_gen_id", 0))
 
+            copy_photos_v1 = []
+            for _mup in (mueble_up or []):
+                try:
+                    copy_photos_v1.append((getattr(_mup, "name", "mueble.jpg"), _mup.getvalue()))
+                except Exception:
+                    pass
+            if 'tela_bytes_final' in locals() and tela_bytes_final:
+                copy_photos_v1.append(("Tela.jpg", tela_bytes_final))
+            if 'madera_bytes_final' in locals() and madera_bytes_final:
+                copy_photos_v1.append(("Madera.jpg", madera_bytes_final))
+            for _rup in (v1_refs_up or []):
+                try:
+                    copy_photos_v1.append((f"Ejemplo_{getattr(_rup, 'name', 'ref.jpg')}", _rup.getvalue()))
+                except Exception:
+                    pass
+
             p_tabs = st.tabs(["🌟 Google AI Studio", "⚡ Flux / Midjourney", "🤖 DALL-E 3", "🎨 Render Gratis (FLUX.1)", "📚 Biblioteca"])
-
-
 
             with p_tabs[0]:
                 if res.get("modo") == "Vistas (360)" and "prompts_vistas" in res:
                     for v_key, v_dict in res["prompts_vistas"].items():
                         st.markdown(f"**{v_key.replace('_', ' ').upper()}**")
                         st.text_area(f"Vista {v_key}:", value=v_dict["google_ai_studio"], height=160, key=f"txt_v_{v_key}_g_{st.session_state.clear_key_v1}_{v1_gid}")
-                        render_copy_button(v_dict["google_ai_studio"], label=f"📋 Copiar Vista {v_key}", key=f"cp_v_{v_key}_g_{st.session_state.clear_key_v1}_{v1_gid}")
+                        render_copy_button(v_dict["google_ai_studio"], label=f"📋 Copiar Vista {v_key}", key=f"cp_v_{v_key}_g_{st.session_state.clear_key_v1}_{v1_gid}", photos=copy_photos_v1)
                 else:
                     p_google = res["prompts"]["google_ai_studio"]
                     st.text_area("Prompt Google AI Studio / Imagen 3:", value=p_google, height=300, key=f"txt_res_g_{st.session_state.clear_key_v1}_{v1_gid}")
-                    render_copy_button(p_google, label="📋 Copiar Prompt para Google AI Studio", key=f"cp_res_g_{st.session_state.clear_key_v1}_{v1_gid}")
+                    render_copy_button(p_google, label="📋 Copiar Prompt para Google AI Studio", key=f"cp_res_g_{st.session_state.clear_key_v1}_{v1_gid}", photos=copy_photos_v1)
                     st.download_button("💾 Descargar .txt", data=p_google, file_name=f"prompt_google_{res['mueble_name']}.txt", use_container_width=True, key=f"dl_res_g_{st.session_state.clear_key_v1}_{v1_gid}")
 
             with p_tabs[1]:
@@ -956,11 +1002,11 @@ def render_prompt_studio():
                     for v_key, v_dict in res["prompts_vistas"].items():
                         st.markdown(f"**{v_key.replace('_', ' ').upper()}**")
                         st.text_area(f"Vista {v_key}:", value=v_dict["flux_midjourney"], height=160, key=f"txt_v_{v_key}_f_{st.session_state.clear_key_v1}_{v1_gid}")
-                        render_copy_button(v_dict["flux_midjourney"], label=f"📋 Copiar Vista {v_key}", key=f"cp_v_{v_key}_f_{st.session_state.clear_key_v1}_{v1_gid}")
+                        render_copy_button(v_dict["flux_midjourney"], label=f"📋 Copiar Vista {v_key}", key=f"cp_v_{v_key}_f_{st.session_state.clear_key_v1}_{v1_gid}", photos=copy_photos_v1)
                 else:
                     p_flux = res["prompts"]["flux_midjourney"]
                     st.text_area("Prompt Flux / Midjourney v6.1:", value=p_flux, height=180, key=f"txt_res_f_{st.session_state.clear_key_v1}_{v1_gid}")
-                    render_copy_button(p_flux, label="📋 Copiar Prompt para Flux / Midjourney", key=f"cp_res_f_{st.session_state.clear_key_v1}_{v1_gid}")
+                    render_copy_button(p_flux, label="📋 Copiar Prompt para Flux / Midjourney", key=f"cp_res_f_{st.session_state.clear_key_v1}_{v1_gid}", photos=copy_photos_v1)
                     st.download_button("💾 Descargar .txt", data=p_flux, file_name=f"prompt_flux_{res['mueble_name']}.txt", use_container_width=True, key=f"dl_res_f_{st.session_state.clear_key_v1}_{v1_gid}")
 
             with p_tabs[2]:
@@ -968,11 +1014,11 @@ def render_prompt_studio():
                     for v_key, v_dict in res["prompts_vistas"].items():
                         st.markdown(f"**{v_key.replace('_', ' ').upper()}**")
                         st.text_area(f"Vista {v_key}:", value=v_dict["dalle_chatgpt"], height=160, key=f"txt_v_{v_key}_d_{st.session_state.clear_key_v1}_{v1_gid}")
-                        render_copy_button(v_dict["dalle_chatgpt"], label=f"📋 Copiar Vista {v_key}", key=f"cp_v_{v_key}_d_{st.session_state.clear_key_v1}_{v1_gid}")
+                        render_copy_button(v_dict["dalle_chatgpt"], label=f"📋 Copiar Vista {v_key}", key=f"cp_v_{v_key}_d_{st.session_state.clear_key_v1}_{v1_gid}", photos=copy_photos_v1)
                 else:
                     p_dalle = res["prompts"]["dalle_chatgpt"]
                     st.text_area("Prompt DALL-E 3 / ChatGPT:", value=p_dalle, height=180, key=f"txt_res_d_{st.session_state.clear_key_v1}_{v1_gid}")
-                    render_copy_button(p_dalle, label="📋 Copiar Prompt para ChatGPT / DALL-E", key=f"cp_res_d_{st.session_state.clear_key_v1}_{v1_gid}")
+                    render_copy_button(p_dalle, label="📋 Copiar Prompt para ChatGPT / DALL-E", key=f"cp_res_d_{st.session_state.clear_key_v1}_{v1_gid}", photos=copy_photos_v1)
                     st.download_button("💾 Descargar .txt", data=p_dalle, file_name=f"prompt_dalle_{res['mueble_name']}.txt", use_container_width=True, key=f"dl_res_d_{st.session_state.clear_key_v1}_{v1_gid}")
 
 

@@ -13,6 +13,8 @@ from modules.ui_helpers import (
     load_drive_file_cached,
     make_thumbnail_bytes,
     prepare_exact_copy_image_bytes,
+    inject_drag_only_uploader_guard,
+    integrate_user_comment_into_prompt,
     render_copy_button,
     render_loaded_photos_strip,
     resolve_copied_photo_filename,
@@ -1155,7 +1157,13 @@ def _build_zip(res: Dict[str, Any], include_images: bool = False) -> bytes:
     return buf.getvalue()
 
 
-def _render_item(item: Dict[str, Any], idx: int, ck: int, gen_id: int) -> None:
+def _render_item(
+    item: Dict[str, Any],
+    idx: int,
+    ck: int,
+    gen_id: int,
+    copy_photos: Optional[List[Tuple[str, bytes]]] = None,
+) -> None:
     guide = item.get("attachment_guide") or []
     if guide:
         st.caption("📎 " + " · ".join(guide))
@@ -1180,6 +1188,7 @@ def _render_item(item: Dict[str, Any], idx: int, ck: int, gen_id: int) -> None:
             key=f"v7_cp_ais_{idx}_{ck}_{gen_id}",
             extra_link_url="https://accounts.google.com/AccountChooser?continue=https://aistudio.google.com/",
             extra_link_label="⚡ AI Studio",
+            photos=copy_photos,
         )
         st.text_area("Prompt", txt, height=165, key=f"v7_ais_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
     with t_dal:
@@ -1190,11 +1199,12 @@ def _render_item(item: Dict[str, Any], idx: int, ck: int, gen_id: int) -> None:
             key=f"v7_cp_dal_{idx}_{ck}_{gen_id}",
             extra_link_url="https://chatgpt.com/",
             extra_link_label="🤖 ChatGPT",
+            photos=copy_photos,
         )
         st.text_area("Prompt", txt, height=165, key=f"v7_dal_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
     with t_mj:
         txt = item.get("midjourney_v6", "")
-        render_copy_button(txt, label="📋 Copiar", key=f"v7_cp_mj_{idx}_{ck}_{gen_id}")
+        render_copy_button(txt, label="📋 Copiar", key=f"v7_cp_mj_{idx}_{ck}_{gen_id}", photos=copy_photos)
         st.text_area("Prompt", txt, height=115, key=f"v7_mj_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
 
 
@@ -1202,6 +1212,7 @@ def render_prompt_studio_v7() -> None:
     if "clear_key_v7" not in st.session_state:
         st.session_state.clear_key_v7 = 0
     ck = st.session_state.clear_key_v7
+    inject_drag_only_uploader_guard()
 
     st.markdown(
         """
@@ -1543,6 +1554,22 @@ div[data-baseweb="popover"] > div {
             with c_pop:
                 _render_floating_photo_menu(ck, loaded_entries, all_muebles_cat, all_telas_cat, all_maderas_cat)
 
+            ref_bytes_v7: List[bytes] = []
+            ref_names_v7: List[str] = []
+            c_ref7_lbl, c_ref7_up = st.columns([1.25, 1.85], gap="small", vertical_alignment="center")
+            with c_ref7_lbl:
+                st.caption("🖼️ Referencias (ejemplos)")
+            with c_ref7_up:
+                up_refs_v7 = st.file_uploader(
+                    "Referencias (solo ejemplos)",
+                    type=IMG_TYPES,
+                    accept_multiple_files=True,
+                    key=f"v7_refs_{ck}",
+                    label_visibility="collapsed",
+                )
+            if up_refs_v7:
+                ref_bytes_v7, ref_names_v7 = _read_files(up_refs_v7)
+
             notas = st.text_input(
                 "Notas",
                 key=f"v7_notas_{ck}",
@@ -1873,11 +1900,33 @@ div[data-baseweb="popover"] > div {
                     st.session_state["_pending_active_app"] = "🚀 Alta de Fotos"
                     st.rerun()
 
+            copy_photos_v7: List[Tuple[str, bytes]] = []
+            for _nm, _raw in zip(m_names, m_bytes):
+                copy_photos_v7.append((_nm, _raw))
+            if fabric_bytes:
+                copy_photos_v7.append((fabric_name or "Tela.jpg", fabric_bytes))
+            if wood_bytes:
+                copy_photos_v7.append((wood_name or "Madera.jpg", wood_bytes))
+            for _vn, _vb in batch_views_files:
+                copy_photos_v7.append((_vn, _vb))
+            for _rn, _rb in zip(ref_names_v7, ref_bytes_v7):
+                copy_photos_v7.append((f"Ejemplo_{_rn}", _rb))
+
             items = res.get("items", [])
+            for _it in items:
+                if isinstance(_it, dict):
+                    for _pk in ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"):
+                        if _it.get(_pk):
+                            _it[_pk] = integrate_user_comment_into_prompt(
+                                _it[_pk],
+                                user_comment=notas.strip(),
+                                reference_names=ref_names_v7,
+                            )
+
             if len(items) > 1:
                 tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])
                 for idx, (tab, item) in enumerate(zip(tabs, items)):
                     with tab:
-                        _render_item(item, idx, ck, gen_id)
+                        _render_item(item, idx, ck, gen_id, copy_photos=copy_photos_v7)
             elif items:
-                _render_item(items[0], 0, ck, gen_id)
+                _render_item(items[0], 0, ck, gen_id, copy_photos=copy_photos_v7)

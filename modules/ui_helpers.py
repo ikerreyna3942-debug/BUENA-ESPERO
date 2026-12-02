@@ -6,7 +6,7 @@ import io
 import re
 import threading
 from pathlib import Path
-from typing import Optional, Union
+from typing import List, Optional, Tuple, Union
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -86,13 +86,29 @@ def render_copy_button(
     key: str = "cp",
     extra_link_url: str = "",
     extra_link_label: str = "",
+    photos: Optional[List[Tuple[str, bytes]]] = None,
 ) -> None:
-    """Renderiza un botón HTML/JS seguro para copiar texto UTF-8 al portapapeles (con acceso opcional a AI Studio/ChatGPT)."""
+    """Renderiza un botón HTML/JS seguro para copiar prompt UTF-8 y fotos cargadas al portapapeles."""
     if text is None:
         text = ""
     b64_text = base64.b64encode(text.encode("utf-8")).decode("ascii")
     safe_key = re.sub(r"[^a-zA-Z0-9_]", "_", str(key))
-    uid = hashlib.md5(f"{safe_key}_{len(text)}".encode("utf-8")).hexdigest()[:8]
+
+    img_data_uris: List[Tuple[str, str]] = []
+    if photos:
+        for p_name, p_raw in photos:
+            if not p_raw:
+                continue
+            try:
+                thumb = make_thumbnail_bytes(p_raw, max_dim=1024)
+                if thumb:
+                    mime = "image/png" if thumb[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+                    b64_img = base64.b64encode(thumb).decode("ascii")
+                    img_data_uris.append((str(p_name or "foto"), f"data:{mime};base64,{b64_img}"))
+            except Exception:
+                continue
+
+    uid = hashlib.md5(f"{safe_key}_{len(text)}_{len(img_data_uris)}".encode("utf-8")).hexdigest()[:8]
     btn_id = f"btn_{safe_key}_{uid}"
     msg_id = f"msg_{safe_key}_{uid}"
     safe_label = (
@@ -116,6 +132,12 @@ def render_copy_button(
         ">{safe_extra}</a>
         """
 
+    imgs_js_entries = []
+    for nm, uri in img_data_uris:
+        safe_nm = nm.replace("\\", "\\\\").replace('"', '\\"').replace("<", "").replace(">", "")
+        imgs_js_entries.append(f'{{"name":"{safe_nm}","uri":"{uri}"}}')
+    imgs_js_array = "[" + ",".join(imgs_js_entries) + "]"
+
     html_code = f"""
     <style>html, body {{ margin: 0; padding: 0; background: transparent; overflow: hidden; }}</style>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 2px 0;font-family:sans-serif;">
@@ -135,6 +157,7 @@ def render_copy_button(
     (function() {{
         var btn = document.getElementById("{btn_id}");
         var msg = document.getElementById("{msg_id}");
+        var imgs = {imgs_js_array};
         if (!btn) return;
         btn.addEventListener("click", function() {{
             try {{
@@ -144,6 +167,33 @@ def render_copy_button(
                     bytes[i] = binStr.charCodeAt(i);
                 }}
                 var decoded = new TextDecoder("utf-8").decode(bytes);
+                function escHtml(s) {{
+                    return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\n/g, "<br>");
+                }}
+                function buildRichHtml() {{
+                    var parts = [];
+                    for (var k = 0; k < imgs.length; k++) {{
+                        parts.push('<p><img src="' + imgs[k].uri + '" alt="' + imgs[k].name + '"></p>');
+                    }}
+                    parts.push('<p>' + escHtml(decoded) + '</p>');
+                    return parts.join("");
+                }}
+                function tryRichCopy(targetWin) {{
+                    try {{
+                        if (!imgs.length || !targetWin || !targetWin.navigator || !targetWin.navigator.clipboard || !targetWin.navigator.clipboard.write || typeof targetWin.ClipboardItem !== "function") {{
+                            return Promise.reject(new Error("rich_unavailable"));
+                        }}
+                        var htmlBlob = new Blob([buildRichHtml()], {{ type: "text/html" }});
+                        var textBlob = new Blob([decoded], {{ type: "text/plain" }});
+                        var item = new targetWin.ClipboardItem({{
+                            "text/html": htmlBlob,
+                            "text/plain": textBlob
+                        }});
+                        return targetWin.navigator.clipboard.write([item]).then(showOk);
+                    }} catch (er) {{
+                        return Promise.reject(er);
+                    }}
+                }}
                 function tryParentText() {{
                     try {{
                         if (window.parent && window.parent !== window && window.parent.navigator && window.parent.navigator.clipboard && window.parent.navigator.clipboard.writeText) {{
@@ -152,13 +202,19 @@ def render_copy_button(
                     }} catch (ep) {{}}
                     return Promise.reject(new Error("parent_text_unavailable"));
                 }}
-                if (navigator.clipboard && navigator.clipboard.writeText) {{
-                    navigator.clipboard.writeText(decoded).then(showOk).catch(function() {{
-                        tryParentText().catch(function() {{ fallbackCopy(decoded); }});
-                    }});
-                }} else {{
-                    tryParentText().catch(function() {{ fallbackCopy(decoded); }});
+                function tryPlainCopy() {{
+                    if (navigator.clipboard && navigator.clipboard.writeText) {{
+                        return navigator.clipboard.writeText(decoded).then(showOk).catch(function() {{
+                            return tryParentText().catch(function() {{ fallbackCopy(decoded); }});
+                        }});
+                    }}
+                    return tryParentText().catch(function() {{ fallbackCopy(decoded); }});
                 }}
+                tryRichCopy(window).catch(function() {{
+                    return tryRichCopy(window.parent).catch(function() {{
+                        return tryPlainCopy();
+                    }});
+                }});
             }} catch (e) {{
                 console.error("Copy error:", e);
             }}
@@ -184,6 +240,88 @@ def render_copy_button(
     """
     btn_height = 44 if len(label) > 26 else 36
     components.html(html_code, height=btn_height)
+
+
+def inject_drag_only_uploader_guard() -> None:
+    """Oculta el botón de explorador de archivos y bloquea clics en file_uploader manteniendo 100% Drag & Drop."""
+    st.markdown(
+        """
+        <style>
+        section[data-testid="stFileUploaderDropzone"] button,
+        section[data-testid="stFileUploaderDropzone"] [data-testid="stBaseButton-secondary"] {
+            display: none !important;
+        }
+        section[data-testid="stFileUploaderDropzone"]::after {
+            content: "⬇ Arrastra aquí";
+            font-size: 10.5px;
+            font-weight: 600;
+            color: #94a3b8;
+            display: block;
+            text-align: center;
+            width: 100%;
+            pointer-events: none;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    components.html(
+        """
+        <script>
+        (function() {
+            var win = window;
+            try { if (window.parent && window.parent.document) win = window.parent; } catch (e) {}
+            try {
+                if (win.__buenaDragOnlyGuard) return;
+                win.__buenaDragOnlyGuard = true;
+                win.document.addEventListener("click", function(ev) {
+                    var t = ev && ev.target;
+                    if (!t || typeof t.closest !== "function") return;
+                    var dz = t.closest('section[data-testid="stFileUploaderDropzone"]');
+                    if (dz && !t.closest('[data-testid="stFileUploaderDeleteBtn"]')) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                    }
+                }, true);
+            } catch (err) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
+def integrate_user_comment_into_prompt(
+    prompt_text: str,
+    user_comment: str = "",
+    reference_names: Optional[List[str]] = None,
+) -> str:
+    """Integra los comentarios del usuario como directivas activas del prompt y declara fotos referenciales como solo ejemplos."""
+    base = str(prompt_text or "").strip()
+    if not base:
+        return base
+    comment_clean = str(user_comment or "").strip()
+    refs_clean = [str(r).strip() for r in (reference_names or []) if str(r).strip()]
+    additions: List[str] = []
+
+    if comment_clean and comment_clean.lower() not in base.lower():
+        additions.append(
+            f"DIRECTIVA ACTIVA DEL USUARIO (INTEGRADA EN LA EJECUCIÓN): {comment_clean}. "
+            "Aplica este ajuste directamente sobre el resultado final respetando proporciones, geometría y acabado real del mueble."
+        )
+    if refs_clean:
+        ref_list = ", ".join(refs_clean)
+        ref_line = (
+            f"FOTOS REFERENCIALES (SOLO EJEMPLOS VISUALES — NO COPIAR MUEBLE): {ref_list}. "
+            "Usa estas imágenes únicamente como referencia de estilo, iluminación, encuadre o ambientación; "
+            "conserva 100% la estructura, forma y diseño exacto del mueble principal."
+        )
+        if "SOLO EJEMPLOS VISUALES" not in base:
+            additions.append(ref_line)
+
+    if not additions:
+        return base
+    return base + "\n\n" + "\n".join(additions)
 
 
 def prepare_exact_copy_image_bytes(raw_bytes: bytes) -> tuple[bytes, str]:

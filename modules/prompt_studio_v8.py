@@ -33,6 +33,8 @@ import streamlit.components.v1 as components
 
 from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (
+    inject_drag_only_uploader_guard,
+    integrate_user_comment_into_prompt,
     load_drive_file_cached,
     make_thumbnail_bytes,
     prepare_exact_copy_image_bytes,
@@ -1478,6 +1480,7 @@ def _clear_v8_form_state(ck: int) -> None:
         "v8_sb_",
         "v8_up_",
         "v8_mueble_",
+        "v8_refs_",
         "v8_batch_",
         "v8_clone_",
         "v8_ext2054_",
@@ -1618,7 +1621,13 @@ def _build_zip_v8(res: Dict[str, Any], include_images: bool = True) -> bytes:
     return buf.getvalue()
 
 
-def _render_item_v8(item: Dict[str, Any], idx: int, ck: int, gen_id: int) -> None:
+def _render_item_v8(
+    item: Dict[str, Any],
+    idx: int,
+    ck: int,
+    gen_id: int,
+    copy_photos: Optional[List[Tuple[str, bytes]]] = None,
+) -> None:
     guide = item.get("attachment_guide") or []
     if guide:
         st.caption("📎 " + " · ".join(guide))
@@ -1643,6 +1652,7 @@ def _render_item_v8(item: Dict[str, Any], idx: int, ck: int, gen_id: int) -> Non
             key=f"v8_cp_ais_{idx}_{ck}_{gen_id}",
             extra_link_url="https://accounts.google.com/AccountChooser?continue=https://aistudio.google.com/",
             extra_link_label="⚡ AI Studio",
+            photos=copy_photos,
         )
         st.text_area("Prompt", txt, height=165, key=f"v8_ais_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
     with t_dal:
@@ -1653,11 +1663,12 @@ def _render_item_v8(item: Dict[str, Any], idx: int, ck: int, gen_id: int) -> Non
             key=f"v8_cp_dal_{idx}_{ck}_{gen_id}",
             extra_link_url="https://chatgpt.com/",
             extra_link_label="🤖 ChatGPT",
+            photos=copy_photos,
         )
         st.text_area("Prompt", txt, height=165, key=f"v8_dal_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
     with t_mj:
         txt = item.get("midjourney_v6", "")
-        render_copy_button(txt, label="📋 Copiar", key=f"v8_cp_mj_{idx}_{ck}_{gen_id}")
+        render_copy_button(txt, label="📋 Copiar", key=f"v8_cp_mj_{idx}_{ck}_{gen_id}", photos=copy_photos)
         st.text_area("Prompt", txt, height=115, key=f"v8_mj_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
 
 
@@ -1745,6 +1756,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
 """,
         unsafe_allow_html=True,
     )
+    inject_drag_only_uploader_guard()
 
     # =====================================================================
     # ENCABEZADO DE 1 SOLA LÍNEA (REGLA 1): MODO + SUB-OPCIÓN + SKU / MUEBLE / MEDIDAS
@@ -1875,10 +1887,34 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     batch_views_files = list(zip(vn, vb))
             else:
                 m_bytes, m_names, m_source = _resolve_mueble_selector_v8(ck, folder_key, all_muebles_cat)
-                if mode != "material" or material_mode in ("fabric_only", "dual"):
+                _needs_fabric = (
+                    mode in ("catalogo", "vista_suelta")
+                    or (mode == "material" and material_mode in ("fabric_only", "dual"))
+                )
+                _needs_wood = (
+                    mode in ("catalogo", "vista_suelta")
+                    or (mode == "material" and material_mode in ("wood_only", "dual"))
+                )
+                if _needs_fabric:
                     fabric_bytes, fabric_name, fabric_source = _resolve_material_selector_v8("fabric", ck, all_telas_cat)
-                if mode != "material" or material_mode in ("wood_only", "dual"):
+                if _needs_wood:
                     wood_bytes, wood_name, wood_source = _resolve_material_selector_v8("wood", ck, all_maderas_cat)
+
+            ref_bytes: List[bytes] = []
+            ref_names: List[str] = []
+            c_ref_lbl, c_ref_up = st.columns([1.25, 1.85], gap="small", vertical_alignment="center")
+            with c_ref_lbl:
+                st.caption("🖼️ Referencias (ejemplos)")
+            with c_ref_up:
+                up_refs = st.file_uploader(
+                    "Referencias (solo ejemplos)",
+                    type=IMG_TYPES,
+                    accept_multiple_files=True,
+                    key=f"v8_refs_{ck}",
+                    label_visibility="collapsed",
+                )
+            if up_refs:
+                ref_bytes, ref_names = _read_files(up_refs)
 
             loaded_entries: List[Dict[str, Any]] = []
             for nm, _raw in zip(m_names, m_bytes):
@@ -1889,6 +1925,8 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 loaded_entries.append({"kind": "wood", "name": wood_name or "Madera", "badge": f"🪵 {wood_source or 'Madera'}"})
             for vn, _vb in batch_views_files:
                 loaded_entries.append({"kind": "mueble", "name": vn, "badge": "🖼️ Vista"})
+            for rn, _rb in zip(ref_names, ref_bytes):
+                loaded_entries.append({"kind": "ref", "name": rn, "badge": "🖼️ Ejemplo"})
 
             with c_pop:
                 _render_floating_photo_menu_v8(ck, loaded_entries, all_muebles_cat, all_telas_cat, all_maderas_cat, tick)
@@ -2320,11 +2358,33 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     st.session_state["_pending_active_app"] = "🚀 Alta de Fotos"
                     st.rerun()
 
+            copy_photos_v8: List[Tuple[str, bytes]] = []
+            for _nm, _raw in zip(m_names, m_bytes):
+                copy_photos_v8.append((_nm, _raw))
+            if fabric_bytes:
+                copy_photos_v8.append((fabric_name or "Tela.jpg", fabric_bytes))
+            if wood_bytes:
+                copy_photos_v8.append((wood_name or "Madera.jpg", wood_bytes))
+            for _vn, _vb in batch_views_files:
+                copy_photos_v8.append((_vn, _vb))
+            for _rn, _rb in zip(ref_names, ref_bytes):
+                copy_photos_v8.append((f"Ejemplo_{_rn}", _rb))
+
             items = res.get("items", [])
+            for _it in items:
+                if isinstance(_it, dict):
+                    for _pk in ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"):
+                        if _it.get(_pk):
+                            _it[_pk] = integrate_user_comment_into_prompt(
+                                _it[_pk],
+                                user_comment=notas_clean,
+                                reference_names=ref_names,
+                            )
+
             if len(items) > 1:
                 tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])
                 for idx, (tab, item) in enumerate(zip(tabs, items)):
                     with tab:
-                        _render_item_v8(item, idx, ck, gen_id)
+                        _render_item_v8(item, idx, ck, gen_id, copy_photos=copy_photos_v8)
             elif items:
-                _render_item_v8(items[0], 0, ck, gen_id)
+                _render_item_v8(items[0], 0, ck, gen_id, copy_photos=copy_photos_v8)
