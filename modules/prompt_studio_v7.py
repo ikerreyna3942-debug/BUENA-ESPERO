@@ -1519,9 +1519,17 @@ div[data-baseweb="popover"] > div {
                     batch_views_files = list(zip(vn, vb))
             else:
                 m_bytes, m_names, m_source = _resolve_mueble_selector(ck, folder_key, all_muebles_cat)
-                if mode != "material" or material_mode in ("fabric_only", "dual"):
+                _needs_fabric_v7 = (
+                    mode in ("catalogo", "vista_suelta")
+                    or (mode == "material" and material_mode in ("fabric_only", "dual"))
+                )
+                _needs_wood_v7 = (
+                    mode in ("catalogo", "vista_suelta")
+                    or (mode == "material" and material_mode in ("wood_only", "dual"))
+                )
+                if _needs_fabric_v7:
                     fabric_bytes, fabric_name, fabric_source = _resolve_material_selector("fabric", ck, all_telas_cat)
-                if mode != "material" or material_mode in ("wood_only", "dual"):
+                if _needs_wood_v7:
                     wood_bytes, wood_name, wood_source = _resolve_material_selector("wood", ck, all_maderas_cat)
 
             loaded_entries: List[Dict[str, Any]] = []
