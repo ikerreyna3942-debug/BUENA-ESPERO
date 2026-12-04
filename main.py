@@ -50,8 +50,10 @@ def _get_os_app_data_dirs() -> list[Path]:
     appdata = os.environ.get("APPDATA", "").strip()
     if os.name == "nt" or appdata:
         if appdata:
+            dirs.append(Path(appdata) / "estudio-ia-prompts-odoo")
             dirs.append(Path(appdata) / "EstudioIA-Prompts-Odoo")
     if sys.platform == "darwin":
+        dirs.append(Path.home() / "Library" / "Application Support" / "estudio-ia-prompts-odoo")
         dirs.append(Path.home() / "Library" / "Application Support" / "EstudioIA-Prompts-Odoo")
     if not (os.name == "nt" and appdata):
         dirs.append(Path.home() / ".config" / "estudio-ia-prompts-odoo")

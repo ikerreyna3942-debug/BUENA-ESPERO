@@ -233,6 +233,76 @@ def _merge_telas_lists(*lists: List[Dict[str, str]]) -> List[Dict[str, str]]:
     return merged
 
 
+_LOCAL_TELAS_REL_PATHS: Tuple[str, ...] = (
+    r"Unidades compartidas\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\TELAS",
+    r"Shared drives\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\TELAS",
+    r"Mi unidad\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\TELAS",
+    r"Unidades compartidas\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS",
+    r"Shared drives\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS",
+    r"Mi unidad\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS",
+    r"Mi unidad\DOC ANIPA\Provedores k\COPIA_TRABAJO\FOTOS ODO\FOTOS TELAS",
+    r"Mi unidad\DOC ANIPA\Provedores k\COPIA_TRABAJO\TELAS",
+)
+
+_LOCAL_MADERAS_REL_PATHS: Tuple[str, ...] = (
+    r"Unidades compartidas\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\MADERAS",
+    r"Shared drives\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\MADERAS",
+    r"Mi unidad\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\MADERAS",
+)
+
+
+def _scan_local_rel_paths(
+    rel_paths: Tuple[str, ...],
+    *,
+    source_label: str,
+    exclude_subfolders: Tuple[str, ...] = (),
+) -> List[Dict[str, str]]:
+    """Escanea rutas relativas en Google Drive de escritorio (G:, I:, etc.) sin depender de Drive API."""
+    if os.name != "nt":
+        return []
+    excl_upper = {s.upper() for s in exclude_subfolders}
+    found: List[Dict[str, str]] = []
+    seen = set()
+    for drv in ("G:", "I:", "H:", "D:", "E:", "F:"):
+        for rel in rel_paths:
+            cand = Path(f"{drv}\\{rel}")
+            if not cand.exists() or not cand.is_dir():
+                continue
+            try:
+                for f in sorted(cand.rglob("*")):
+                    if not f.is_file() or f.suffix.lower() not in _IMAGE_EXTS or f.name.startswith("."):
+                        continue
+                    if excl_upper and any(p.upper() in excl_upper for p in f.relative_to(cand).parts[:-1]):
+                        continue
+                    clean_name = f.stem.strip()
+                    key = clean_name.upper()
+                    if not key or key in seen:
+                        continue
+                    seen.add(key)
+                    found.append({
+                        "id": "",
+                        "name": clean_name,
+                        "filename": f.name,
+                        "local_path": str(f),
+                        "source": source_label,
+                    })
+            except Exception:
+                continue
+    return found
+
+
+def _scan_local_telas_folders() -> List[Dict[str, str]]:
+    return _scan_local_rel_paths(
+        _LOCAL_TELAS_REL_PATHS,
+        source_label="Telas",
+        exclude_subfolders=("MADERAS",),
+    )
+
+
+def _scan_local_maderas_folders() -> List[Dict[str, str]]:
+    return _scan_local_rel_paths(_LOCAL_MADERAS_REL_PATHS, source_label="Maderas")
+
+
 @st.cache_data(ttl=120, max_entries=2, show_spinner="📂 Cargando catálogo de fotos...")
 def cargar_todo_catalogo_v8(
     refresh_tick: int = 0,
@@ -245,11 +315,15 @@ def cargar_todo_catalogo_v8(
     f_keys = ["RENDER", "SUBIR", "COTIZACION", "SM_MUEBLERIA"]
     app_dir = Path(__file__).resolve().parent.parent
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as ex:
         fut_loc = {k: ex.submit(_scan_local_furniture_folder, k) for k in f_keys}
         fut_wood = ex.submit(_scan_local_dir, app_dir / "muestras_madera", False)
+        fut_telas_loc = ex.submit(_scan_local_telas_folders)
+        fut_wood_loc = ex.submit(_scan_local_maderas_folders)
         local_by_key = {k: fut.result() for k, fut in fut_loc.items()}
         local_maderas = fut_wood.result()
+        local_telas = fut_telas_loc.result()
+        local_drive_maderas = fut_wood_loc.result()
 
     drive_batches: Dict[str, List[Dict[str, str]]] = {}
     try:
@@ -288,15 +362,17 @@ def cargar_todo_catalogo_v8(
             all_muebles.append(item_copy)
 
     all_telas = _merge_telas_lists(
+        local_telas,
         drive_batches.get("TELAS", []),
         drive_batches.get("TELAS_ODOO", []),
     )
     seen_wood = {str(m.get("name") or "").strip().upper() for m in local_maderas}
     all_maderas = list(local_maderas)
-    for m in drive_batches.get("MADERAS", []):
+    for m in (*local_drive_maderas, *drive_batches.get("MADERAS", [])):
         m_name = str(m.get("name") or "").strip() if isinstance(m, dict) else ""
         if not m_name or m_name.upper() in seen_wood:
             continue
+        seen_wood.add(m_name.upper())
         m_copy = dict(m)
         m_copy["name"] = m_name
         all_maderas.append(m_copy)

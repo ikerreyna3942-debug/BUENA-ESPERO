@@ -266,12 +266,23 @@ def _candidate_credential_paths(filename: str) -> List[Path]:
     appdata = os.environ.get("APPDATA", "").strip()
     if os.name == "nt" or appdata:
         if appdata:
+            paths.append(Path(appdata) / "estudio-ia-prompts-odoo" / filename)
             paths.append(Path(appdata) / "EstudioIA-Prompts-Odoo" / filename)
     if sys.platform == "darwin":
+        paths.append(Path.home() / "Library" / "Application Support" / "estudio-ia-prompts-odoo" / filename)
         paths.append(Path.home() / "Library" / "Application Support" / "EstudioIA-Prompts-Odoo" / filename)
     if not (os.name == "nt" and appdata):
         paths.append(Path.home() / ".config" / "estudio-ia-prompts-odoo" / filename)
     paths.append(Path(__file__).resolve().parent.parent / filename)
+    # Respaldo silencioso de solo lectura desde Google Drive de escritorio local en Windows (sin guardar llaves en el repo)
+    if os.name == "nt" and filename == "credentials.json":
+        for drv in ("G:", "I:", "H:"):
+            for rel_cred in (
+                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\pagina-web-antigrabity-93310dbd393c.json",
+                r"Mi unidad\PROYECTOS FINALES\PRESENTACION_DISENO\credenciales\service_account.json",
+                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\cuenta_servicio_casa_creata.json",
+            ):
+                paths.append(Path(f"{drv}\\{rel_cred}"))
     return paths
 
 
