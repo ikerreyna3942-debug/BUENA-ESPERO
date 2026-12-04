@@ -100,10 +100,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="estudio-ia-android-latest"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-files/Estudio-IA-Prompts-Odoo-Android.apk --clobber
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-files/Estudio-IA-Prompts-Odoo-Android.apk --repo "${{ github.repository }}" --clobber
           else
             gh release create "$TAG" release-files/Estudio-IA-Prompts-Odoo-Android.apk \
+              --repo "${{ github.repository }}" \
               --title "Estudio IA Prompts + Odoo — Android APK" \
               --notes "Instalador nativo Android (.apk) para Estudio IA Prompts + Alta de Odoo 100%."
           fi
