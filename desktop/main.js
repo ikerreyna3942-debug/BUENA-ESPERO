@@ -178,10 +178,11 @@ function createSplashWindow() {
 
 function createMainWindow(targetUrl) {
   mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 860,
-    minWidth: 960,
-    minHeight: 640,
+    width: 1120,
+    height: 760,
+    minWidth: 360,
+    minHeight: 420,
+    resizable: true,
     title: 'Estudio IA — Prompts + Alta de Odoo',
     backgroundColor: '#0B1120',
     show: false,

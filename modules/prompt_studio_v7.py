@@ -252,13 +252,12 @@ def cargar_telas_v7(refresh_tick: int = 0) -> List[Dict[str, str]]:
             batches = sheets_service.get_multiple_drive_folders_files(
                 {
                     "TELAS": FOLDER_TELAS_DRIVE_ID,
-                    "TELAS_ODOO": FOLDER_TELAS_ODOO_DRIVE_ID,
                 },
                 recursive=True,
                 max_depth=4,
                 ttl=1800,
             )
-            return _merge_telas_lists(batches.get("TELAS", []), batches.get("TELAS_ODOO", []))
+            return _merge_telas_lists(batches.get("TELAS", []), [])
     except Exception:
         pass
     return []
@@ -268,16 +267,13 @@ def cargar_telas_v7(refresh_tick: int = 0) -> List[Dict[str, str]]:
 def cargar_todo_catalogo_v7(
     refresh_tick: int = 0,
 ) -> Tuple[List[Dict[str, str]], List[Dict[str, str]], List[Dict[str, str]]]:
-    """Carga muebles (RENDER, Cotización, SM S Mueblería), telas (TELAS + FOTOS TELAS) y maderas en un solo BFS multi-raíz."""
+    """Carga muebles (RENDER, Cotización, SM S Mueblería), telas (200) y maderas (36) en un solo BFS multi-raíz."""
     _ = refresh_tick
     f_keys = ["RENDER", "COTIZACION", "SM_MUEBLERIA"]
-    app_dir = Path(__file__).resolve().parent.parent
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         fut_loc = {k: ex.submit(_scan_local_furniture_folder, k) for k in f_keys}
-        fut_wood = ex.submit(_scan_local_dir, app_dir / "muestras_madera", False)
         local_by_key = {k: fut.result() for k, fut in fut_loc.items()}
-        local_maderas = fut_wood.result()
 
     drive_batches: Dict[str, List[Dict[str, str]]] = {}
     try:
@@ -287,7 +283,6 @@ def cargar_todo_catalogo_v7(
                 "COTIZACION": _resolve_furniture_drive_id("COTIZACION"),
                 "SM_MUEBLERIA": _resolve_furniture_drive_id("SM_MUEBLERIA"),
                 "TELAS": FOLDER_TELAS_DRIVE_ID,
-                "TELAS_ODOO": FOLDER_TELAS_ODOO_DRIVE_ID,
                 "MADERAS": FOLDER_MADERAS_DRIVE_ID,
             }
             drive_batches = sheets_service.get_multiple_drive_folders_files(
@@ -311,14 +306,8 @@ def cargar_todo_catalogo_v7(
                 item_copy["source"] = source_label
                 all_muebles.append(item_copy)
 
-    all_telas = _merge_telas_lists(
-        drive_batches.get("TELAS", []),
-        drive_batches.get("TELAS_ODOO", []),
-    )
-    seen_wood = {m["name"].upper() for m in local_maderas}
-    all_maderas = local_maderas + [
-        m for m in drive_batches.get("MADERAS", []) if m["name"].strip().upper() not in seen_wood
-    ]
+    all_telas = _merge_telas_lists(drive_batches.get("TELAS", []), [])
+    all_maderas = list(drive_batches.get("MADERAS", []))
     return all_muebles, all_telas, all_maderas
 
 
@@ -678,10 +667,12 @@ def build_ordered_photo_thumbs_v7(
 
 
 def _render_mini_thumbs(thumbs: List[Tuple[str, bytes, str]], key_prefix: str = "v7") -> None:
-    """Muestra las fotos seleccionadas (+50% más grandes: 120×120 px) con 1 botón debajo de cada foto para copiar la original."""
+    """Muestra las fotos seleccionadas con el diseño limpio V8 (76×76 px con zoom hover + botón Copiar foto)."""
     if not thumbs:
         return
-    render_loaded_photos_strip(thumbs, key_prefix=key_prefix, thumb_px=120)
+    from modules.prompt_studio_v8 import render_v8_photos_strip_76
+
+    render_v8_photos_strip_76(thumbs, key_prefix=key_prefix)
 
 
 def _load_drive_thumb_cached(file_id: str, thumbnail_link: str = "") -> Optional[bytes]:
@@ -1459,7 +1450,7 @@ div[data-baseweb="popover"] > div {
             if st.session_state.get("v7_keep_folder") not in folder_labels:
                 st.session_state["v7_keep_folder"] = folder_labels[0]
 
-            c_dir, c_pop, c_ref = st.columns([1.85, 1.95, 0.52], gap="small", vertical_alignment="center")
+            c_dir, c_pop = st.columns([1.85, 1.95], gap="small", vertical_alignment="center")
             with c_dir:
                 folder_label = st.selectbox(
                     "Carpeta de fotos",
@@ -1468,18 +1459,6 @@ div[data-baseweb="popover"] > div {
                     label_visibility="collapsed",
                 )
                 folder_key = FURNITURE_FOLDER_CHOICES[folder_label]
-            with c_ref:
-                if st.button(
-                    "🔄",
-                    use_container_width=True,
-                    key=f"v7_btn_refresh_{ck}",
-                    help="Actualizar fotos de RENDER, Cotización y SM S Mueblería",
-                ):
-                    sheets_service._invalidate_drive_catalog_caches()
-                    sheets_service._resolved_folder_ids.clear()
-                    invalidate_v7_catalog_caches()
-                    st.session_state["v7_render_tick"] = tick + 1
-                    st.rerun()
 
             if mode == "vistas_tela":
                 st.caption("🖼️ Vistas")

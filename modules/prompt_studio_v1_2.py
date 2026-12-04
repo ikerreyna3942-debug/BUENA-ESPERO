@@ -11,16 +11,16 @@ import streamlit as st
 from modules.prompt_studio_v8 import (
     FURNITURE_FOLDER_CHOICES,
     IMG_TYPES,
-    _load_item_bytes_v8,
+    _load_catalog_item_bytes,
     _read_files,
     cargar_todo_catalogo_v8,
     invalidate_v8_catalog_caches,
     render_v8_photos_strip_76,
 )
-from modules.sku_banner import clear_sku_autofill_state, render_sku_autofill_bar
+from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (
     inject_drag_only_uploader_guard,
-    render_prompt_copy_card,
+    render_copy_button,
 )
 from services.ai_prompt_service_v1_2 import (
     V1_2_ENTORNO_ROOMS,
@@ -41,11 +41,14 @@ def _clear_v12_form() -> None:
         "v12_picked_",
         "v12_apply_pick_",
         "v12_pop_",
+        "sku_last_v12",
+        "sku_data_v12",
+        "sku_err_v12",
+        "sku_last_loaded_v12",
     )
     for k in list(st.session_state.keys()):
         if k.startswith(prefixes) or k in ("v12_result",):
             st.session_state.pop(k, None)
-    clear_sku_autofill_state("v12")
     st.session_state["_v12_reset_sku_widgets"] = True
     st.session_state["clear_key_v12"] = int(st.session_state.get("clear_key_v12", 0)) + 1
 
@@ -100,7 +103,7 @@ def _select_catalog_item_v12(
     if chosen and chosen != placeholder_opt:
         match = next((it for it in items if str(it.get("name") or "").strip() == chosen), None)
         if match:
-            raw = _load_item_bytes_v8(match)
+            raw = _load_catalog_item_bytes(match)
             if raw:
                 fname = str(match.get("filename") or match.get("name") or chosen)
                 src = str(match.get("source") or "Drive")
@@ -266,7 +269,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         label_visibility="collapsed",
                     )
                     if p_cat == "🔄 Actualizar Drive":
-                        sheets_service.invalidate_drive_folder_cache()
+                        sheets_service._invalidate_drive_catalog_caches()
                         invalidate_v8_catalog_caches()
                         st.session_state["v8_render_tick"] = tick + 1
                         st.session_state[f"v12_pop_cat_{ck}"] = "🛋️ Muebles"
@@ -499,41 +502,49 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         st.session_state["_pending_active_app"] = "🚀 Alta de Fotos"
                         st.rerun()
 
-                if len(items) == 1:
-                    it = items[0]
-                    guide = it.get("attachment_guide") or []
+                copy_photos = [(n, b) for n, b, _ in thumbs]
+
+                def _render_v12_card(it_obj: Dict[str, Any], card_idx: int) -> None:
+                    guide = it_obj.get("attachment_guide") or []
                     if guide:
-                        st.caption(" · ".join(guide))
-                    render_prompt_copy_card(
-                        "⚡ Google AI Studio / ChatGPT (2048×2048)",
-                        it.get("google_ai_studio", ""),
-                        key=f"v12_ais_{gen_id}",
-                        height=260,
-                    )
-                    with st.expander("🎨 Midjourney", expanded=False):
-                        render_prompt_copy_card(
-                            "Midjourney",
-                            it.get("midjourney_v6", ""),
-                            key=f"v12_mj_{gen_id}",
-                            height=110,
+                        st.caption("📎 " + " · ".join(guide))
+                    t_ais, t_dal, t_mj = st.tabs(["AI Studio", "ChatGPT", "Midjourney"])
+                    with t_ais:
+                        txt_ais = it_obj.get("google_ai_studio", "")
+                        render_copy_button(
+                            txt_ais,
+                            label="📋 Copiar",
+                            key=f"v12_cp_ais_{card_idx}_{ck}_{gen_id}",
+                            extra_link_url="https://accounts.google.com/AccountChooser?continue=https://aistudio.google.com/",
+                            extra_link_label="⚡ AI Studio",
+                            photos=copy_photos,
                         )
+                        st.text_area("Prompt", txt_ais, height=180, key=f"v12_ais_{card_idx}_{ck}_{gen_id}", label_visibility="collapsed")
+                    with t_dal:
+                        txt_dal = it_obj.get("chatgpt_dalle3") or it_obj.get("google_ai_studio", "")
+                        render_copy_button(
+                            txt_dal,
+                            label="📋 Copiar",
+                            key=f"v12_cp_dal_{card_idx}_{ck}_{gen_id}",
+                            extra_link_url="https://chatgpt.com/",
+                            extra_link_label="🤖 ChatGPT",
+                            photos=copy_photos,
+                        )
+                        st.text_area("Prompt", txt_dal, height=180, key=f"v12_dal_{card_idx}_{ck}_{gen_id}", label_visibility="collapsed")
+                    with t_mj:
+                        txt_mj = it_obj.get("midjourney_v6", "")
+                        render_copy_button(
+                            txt_mj,
+                            label="📋 Copiar",
+                            key=f"v12_cp_mj_{card_idx}_{ck}_{gen_id}",
+                            photos=copy_photos,
+                        )
+                        st.text_area("Prompt", txt_mj, height=115, key=f"v12_mj_{card_idx}_{ck}_{gen_id}", label_visibility="collapsed")
+
+                if len(items) == 1:
+                    _render_v12_card(items[0], 0)
                 elif len(items) > 1:
                     tabs = st.tabs([f"{it.get('icon', '')} {it.get('short_name', '')}" for it in items])
-                    for tab, it in zip(tabs, items):
+                    for card_i, (tab, it) in enumerate(zip(tabs, items)):
                         with tab:
-                            guide = it.get("attachment_guide") or []
-                            if guide:
-                                st.caption(" · ".join(guide))
-                            render_prompt_copy_card(
-                                it.get("label", "Prompt 2048×2048"),
-                                it.get("google_ai_studio", ""),
-                                key=f"v12_ais_{gen_id}_{it.get('id')}",
-                                height=240,
-                            )
-                            with st.expander("🎨 Midjourney", expanded=False):
-                                render_prompt_copy_card(
-                                    "Midjourney",
-                                    it.get("midjourney_v6", ""),
-                                    key=f"v12_mj_{gen_id}_{it.get('id')}",
-                                    height=100,
-                                )
+                            _render_v12_card(it, card_i)

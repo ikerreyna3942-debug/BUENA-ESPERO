@@ -12,10 +12,19 @@ from pathlib import Path
 from PIL import Image
 
 if "streamlit" not in sys.modules:
+    def _stub_cache_data(*args, **kwargs):
+        def _dec(fn):
+            fn.clear = lambda: None
+            return fn
+        return _dec(args[0]) if args and callable(args[0]) else _dec
+
     _st = types.ModuleType("streamlit")
+    _st.cache_data = _stub_cache_data
+    _st.session_state = {}
     _st_comp = types.ModuleType("streamlit.components")
     _st_comp_v1 = types.ModuleType("streamlit.components.v1")
     _st_comp_v1.html = lambda *a, **k: None
+    _st_comp_v1.iframe = lambda *a, **k: None
     _st.components = _st_comp
     _st_comp.v1 = _st_comp_v1
     sys.modules["streamlit"] = _st
@@ -144,6 +153,42 @@ class TestV1_2AndCommentIntegrator(unittest.TestCase):
             check=True,
         )
         self.assertEqual(proc.stdout.strip(), "", "V1 no debe modificarse")
+
+    def test_all_studio_modules_import_cleanly_with_v8_ui_parity(self) -> None:
+        import importlib
+
+        m_v8 = importlib.import_module("modules.prompt_studio_v8")
+        m_v12 = importlib.import_module("modules.prompt_studio_v1_2")
+        m_v7 = importlib.import_module("modules.prompt_studio_v7")
+        m_v6 = importlib.import_module("modules.prompt_studio_unified")
+        m_v1 = importlib.import_module("modules.prompt_studio_v1")
+
+        self.assertTrue(callable(m_v8.render_prompt_studio_v8))
+        self.assertTrue(callable(m_v12.render_prompt_studio_v1_2))
+        self.assertTrue(callable(m_v7.render_prompt_studio_v7))
+        self.assertTrue(callable(m_v6.render_prompt_studio_unified))
+        self.assertTrue(callable(m_v1.render_prompt_studio))
+
+        # V1.2, V7, V6 comparten la tira limpia V8 de 76x76 px y los helpers reales de V8
+        v12_src = (REPO_ROOT / "modules/prompt_studio_v1_2.py").read_text(encoding="utf-8")
+        v6_src = (REPO_ROOT / "modules/prompt_studio_unified.py").read_text(encoding="utf-8")
+        v7_src = (REPO_ROOT / "modules/prompt_studio_v7.py").read_text(encoding="utf-8")
+        for label, src in (("V1.2", v12_src), ("V6", v6_src), ("V7", v7_src)):
+            self.assertIn("render_v8_photos_strip_76", src, f"{label} debe usar tira limpia V8 76x76")
+            self.assertNotIn("_load_item_bytes_v8", src, f"{label} no debe referenciar símbolo inexistente")
+            self.assertNotIn("render_prompt_copy_card", src, f"{label} no debe referenciar símbolo inexistente")
+            self.assertNotIn("invalidate_drive_folder_cache", src, f"{label} debe usar _invalidate_drive_catalog_caches")
+
+    def test_desktop_window_allows_compact_resizing(self) -> None:
+        import re
+
+        main_js = (REPO_ROOT / "desktop/main.js").read_text(encoding="utf-8")
+        m_w = re.search(r"minWidth\s*:\s*(\d+)", main_js)
+        m_h = re.search(r"minHeight\s*:\s*(\d+)", main_js)
+        self.assertIsNotNone(m_w)
+        self.assertIsNotNone(m_h)
+        self.assertLessEqual(int(m_w.group(1)), 420, "La ventana debe poder hacerse chica en ancho")
+        self.assertLessEqual(int(m_h.group(1)), 480, "La ventana debe poder hacerse chica en alto")
 
 
 if __name__ == "__main__":

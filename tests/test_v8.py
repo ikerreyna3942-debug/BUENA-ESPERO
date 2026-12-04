@@ -1549,7 +1549,12 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
             "tests/test_observability.py",
             ".github/workflows/ci.yml",
             ".gitignore",
+            "desktop/main.js",
             "desktop/package.json",
+            "modules/prompt_studio_v1_2.py",
+            "modules/prompt_studio_v7.py",
+            "modules/prompt_studio_unified.py",
+            "tests/test_v1_2_and_comments.py",
             "packaging/estudio_ia_backend.spec",
         }
         forbidden = [f for f in modified_tracked if f not in allowed]

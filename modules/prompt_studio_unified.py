@@ -1,8 +1,22 @@
+"""Interfaz visual V6 · Unificado — Diseño ultra-limpio idéntico a V8 conservando modos, botones y motor V6."""
+
+from __future__ import annotations
+
 import io
 import zipfile
+from typing import Any, Dict, List, Optional, Tuple
 
 import streamlit as st
 
+from modules.prompt_studio_v8 import (
+    FURNITURE_FOLDER_CHOICES,
+    IMG_TYPES,
+    _load_catalog_item_bytes,
+    _read_files,
+    cargar_todo_catalogo_v8,
+    invalidate_v8_catalog_caches,
+    render_v8_photos_strip_76,
+)
 from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (
     inject_drag_only_uploader_guard,
@@ -10,8 +24,8 @@ from modules.ui_helpers import (
     render_copy_button,
 )
 from services import unified_prompt_service as ups
+from services.sheets_service import sheets_service
 
-IMG_TYPES = ["png", "jpg", "jpeg", "webp", "bmp", "heic", "tiff"]
 MATERIAL_MODES = {
     "Solo madera": "wood_only",
     "Solo tela": "fabric_only",
@@ -28,45 +42,114 @@ VIEW_LABELS = {
 }
 
 
-def _read_files(files):
-    """Devuelve (lista_de_bytes, lista_de_nombres) para uno o varios uploads."""
-    if not files:
-        return [], []
-    lst = files if isinstance(files, list) else [files]
-    data, names = [], []
-    for f in lst:
-        data.append(f.getvalue() if hasattr(f, "getvalue") else f.read())
-        names.append(getattr(f, "name", "foto"))
-    return data, names
+def _clear_v6_form() -> None:
+    """Limpia fotos, SKU, notas y resultados SIN reiniciar el modo ni sub-opciones elegidas."""
+    prefixes = (
+        "uni_sb_",
+        "uni_up_",
+        "uni_notas_",
+        "uni_picked_",
+        "uni_apply_pick_",
+        "uni_pop_",
+        "uni_txt_",
+        "uni_cp_",
+        "uni_m_",
+        "uni_cpm_",
+        "uni_dl_",
+        "uni_refs_",
+        "sku_last_uni",
+        "sku_data_uni",
+        "sku_err_uni",
+        "sku_last_loaded_uni",
+    )
+    for k in list(st.session_state.keys()):
+        if k.startswith(prefixes) or k in ("uni_result", "last_studio_result"):
+            st.session_state.pop(k, None)
+    st.session_state["_uni_reset_sku_widgets"] = True
+    st.session_state["clear_key_uni"] = int(st.session_state.get("clear_key_uni", 0)) + 1
 
 
-def _num(label, key, help_txt=None):
-    return st.number_input(label, min_value=0.0, step=1.0, format="%.0f", key=key, help=help_txt)
+def _select_catalog_item_v6(
+    kind: str,
+    ck: int,
+    label_icon: str,
+    items: List[Dict[str, str]],
+    accept_multiple: bool = False,
+) -> Tuple[List[bytes], List[str], str]:
+    sel_key = f"uni_sb_{kind}_{ck}"
+    up_key = f"uni_up_{kind}_{ck}"
+    names = [str(it.get("name") or "").strip() for it in items if str(it.get("name") or "").strip()]
+    placeholder_opt = f"{label_icon} ({len(names)})"
+    options = [placeholder_opt] + names
+
+    apply_flag = f"uni_apply_pick_{kind}_{ck}"
+    picked = st.session_state.pop(apply_flag, None)
+    if picked and picked in options:
+        st.session_state[sel_key] = picked
+    elif st.session_state.get(sel_key) not in options:
+        st.session_state[sel_key] = placeholder_opt
+
+    c_sel, c_up = st.columns([1.85, 1.15], gap="small", vertical_alignment="center")
+    with c_sel:
+        chosen = st.selectbox(label_icon, options, key=sel_key, label_visibility="collapsed")
+    with c_up:
+        uploaded = st.file_uploader(
+            f"Subir {label_icon}",
+            type=IMG_TYPES,
+            accept_multiple_files=accept_multiple,
+            key=up_key,
+            label_visibility="collapsed",
+        )
+
+    up_bytes, up_names = _read_files(uploaded)
+    if up_bytes:
+        return up_bytes, up_names, "Upload"
+
+    if chosen and chosen != placeholder_opt:
+        match = next((it for it in items if str(it.get("name") or "").strip() == chosen), None)
+        if match:
+            raw = _load_catalog_item_bytes(match)
+            if raw:
+                fname = str(match.get("filename") or match.get("name") or chosen)
+                src = str(match.get("source") or "Drive")
+                return [raw], [fname], src
+    return [], [], ""
 
 
 def _render_item(item, idx, ck, gen_id=0, show_anchor_tip=True, copy_photos=None):
-    st.markdown(f"##### {item['icon']} {item['label']}")
     if item.get("needs_anchor") and show_anchor_tip:
-        st.info(
-            "📌 Para que salga idéntico: primero genera y aprueba la **Vista 1**, "
-            "y adjúntala como **Imagen 2** junto con la foto original."
-        )
-    t_ais, t_dal = st.tabs(["🌐 Google AI Studio / Gemini", "🤖 ChatGPT (DALL-E 3)"])
+        st.caption("📌 Adjunta la **Vista 1** aprobada como **Imagen 2** junto con la foto original.")
+    t_ais, t_dal = st.tabs(["AI Studio", "ChatGPT"])
     with t_ais:
         txt = item.get("google_ai_studio", "")
-        st.text_area("Prompt:", txt, height=230, key=f"uni_txt_ais_{idx}_{ck}_{gen_id}")
-        render_copy_button(txt, label=f"📋 Copiar {item.get('short_name', 'prompt')} (AI Studio)", key=f"uni_cp_ais_{idx}_{ck}_{gen_id}", photos=copy_photos)
+        render_copy_button(
+            txt,
+            label="📋 Copiar",
+            key=f"uni_cp_ais_{idx}_{ck}_{gen_id}",
+            extra_link_url="https://accounts.google.com/AccountChooser?continue=https://aistudio.google.com/",
+            extra_link_label="⚡ AI Studio",
+            photos=copy_photos,
+        )
+        st.text_area("Prompt", txt, height=175, key=f"uni_txt_ais_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
     with t_dal:
         txt = item.get("chatgpt_dalle3", "")
-        st.text_area("Prompt:", txt, height=230, key=f"uni_txt_dal_{idx}_{ck}_{gen_id}")
-        render_copy_button(txt, label=f"📋 Copiar {item.get('short_name', 'prompt')} (ChatGPT)", key=f"uni_cp_dal_{idx}_{ck}_{gen_id}", photos=copy_photos)
-    with st.expander("✅ Checklist: revisa la imagen que te dé la IA", expanded=False):
-        for c in item.get("checklist", []):
-            st.markdown(f"- {c}")
-        st.caption("Si algo falla, escribe en Notas qué salió mal y pulsa Generar de nuevo (se agrega al prompt).")
+        render_copy_button(
+            txt,
+            label="📋 Copiar",
+            key=f"uni_cp_dal_{idx}_{ck}_{gen_id}",
+            extra_link_url="https://chatgpt.com/",
+            extra_link_label="🤖 ChatGPT",
+            photos=copy_photos,
+        )
+        st.text_area("Prompt", txt, height=175, key=f"uni_txt_dal_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
+    if item.get("checklist"):
+        with st.expander("✅ Checklist", expanded=False):
+            for c in item.get("checklist", []):
+                st.markdown(f"- {c}")
 
 
 def _build_zip(res, mueble_name):
+    _ = mueble_name
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for i, it in enumerate(res["items"], start=1):
@@ -84,133 +167,277 @@ def _build_zip(res, mueble_name):
 def render_prompt_studio_unified():
     if "clear_key_uni" not in st.session_state:
         st.session_state.clear_key_uni = 0
-    ck = st.session_state.clear_key_uni
+    ck = int(st.session_state.clear_key_uni)
+    if st.session_state.pop("_uni_reset_sku_widgets", False):
+        st.session_state["sku_input_uni"] = ""
+        st.session_state["field_tipo_uni"] = ""
+        st.session_state["field_medidas_uni"] = ""
 
+    # Estilo micro-compacto idéntico a V8
     st.markdown(
         """
 <style>
-.uni-title { font-size:15px; font-weight:700; margin-bottom:12px; border-bottom:1px solid #334155; padding-bottom:8px; }
 .stButton > button,
-.stDownloadButton > button { white-space:normal !important; font-size:13px !important; font-weight:600 !important; height:auto !important; min-height:42px !important; padding:8px 10px !important; line-height:1.25 !important; }
+.stDownloadButton > button,
+div[data-testid="stPopover"] button {
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    min-height: 30px !important;
+    height: auto !important;
+    padding: 4px 6px !important;
+    border-radius: 6px !important;
+    white-space: normal !important;
+    word-break: normal !important;
+    line-height: 1.2 !important;
+}
+div[data-baseweb="select"] > div,
+div[data-baseweb="input"] > div {
+    min-height: 28px !important;
+    height: 28px !important;
+    font-size: 11px !important;
+    padding-top: 0px !important;
+    padding-bottom: 0px !important;
+}
+section[data-testid="stFileUploaderDropzone"] {
+    padding: 2px 3px !important;
+    min-height: 30px !important;
+    overflow: hidden !important;
+}
+section[data-testid="stFileUploaderDropzone"] svg,
+section[data-testid="stFileUploaderDropzone"] small,
+section[data-testid="stFileUploaderDropzone"] span[data-testid="stMarkdownContainer"],
+div[data-testid="stFileUploaderDropzoneInstructions"] {
+    display: none !important;
+}
+@media (max-width: 640px) {
+    .stButton > button,
+    .stDownloadButton > button,
+    div[data-testid="stPopover"] button {
+        font-size: 10.5px !important;
+        min-height: 32px !important;
+        padding: 4px 5px !important;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"] > div {
+        padding: 5px 6px !important;
+    }
+}
 </style>
 """,
         unsafe_allow_html=True,
     )
+    inject_drag_only_uploader_guard()
 
-    h1, h2 = st.columns([3, 1])
-    with h1:
-        st.markdown(
-            '<span style="font-size:22px; font-weight:800; color:#38BDF8;">🚀 Estudio V6 · Unificado</span>'
-            ' <span style="font-size:12px; color:#94A3B8;">todas las funciones en un solo lugar</span>',
-            unsafe_allow_html=True,
+    # =====================================================================
+    # ENCABEZADO DE 1 SOLA LÍNEA (IDÉNTICO A V8): MODO + SUB-OPCIÓN + SKU
+    # =====================================================================
+    with st.container(border=True):
+        mode_labels = list(ups.MODES.values())
+        if st.session_state.get("uni_keep_mode") not in mode_labels:
+            st.session_state["uni_keep_mode"] = mode_labels[0]
+
+        cur_mode_preview = next(
+            (k for k, v in ups.MODES.items() if v == st.session_state["uni_keep_mode"]),
+            "catalogo",
         )
-    with h2:
-        if st.button("🗑️ Borrar", use_container_width=True, key="uni_btn_clear"):
-            saved_mode = st.session_state.get(f"uni_mode_{ck}")
-            saved_vista = st.session_state.get(f"uni_vista_{ck}")
-            saved_mat = st.session_state.get(f"uni_matmode_{ck}")
-            prefixes = ("uni_", "sku_", "field_", "last_studio_result")
-            for k in [k for k in list(st.session_state.keys()) if k.startswith(prefixes)]:
-                del st.session_state[k]
-            next_ck = ck + 1
-            st.session_state.clear_key_uni = next_ck
-            if saved_mode is not None:
-                st.session_state[f"uni_mode_{next_ck}"] = saved_mode
-            if saved_vista is not None:
-                st.session_state[f"uni_vista_{next_ck}"] = saved_vista
-            if saved_mat is not None:
-                st.session_state[f"uni_matmode_{next_ck}"] = saved_mat
-            st.rerun()
+        needs_sub = cur_mode_preview in ("vista_suelta", "material")
 
-    left, right = st.columns([1.2, 1.6])
+        if needs_sub:
+            h_mode, h_sub, h_sku = st.columns([1.0, 1.0, 3.0], vertical_alignment="center")
+        else:
+            h_mode, h_sku = st.columns([1.15, 3.85], vertical_alignment="center")
+            h_sub = None
 
-    # ------------------------------------------------------------------ ENTRADAS
-    with left:
-        with st.container(border=True):
-            sku = render_sku_autofill_bar("uni")
-            tipo = sku["tipo_mueble"]
-            medidas = sku["medidas"]
-
-            st.markdown('<div class="uni-title">📸 1. Fotos</div>', unsafe_allow_html=True)
-            up_mueble = st.file_uploader("Mueble (foto original):", type=IMG_TYPES, accept_multiple_files=True, key=f"uni_mueble_{ck}")
-            up_madera = st.file_uploader("Muestra de madera / color (opcional):", type=IMG_TYPES, accept_multiple_files=True, key=f"uni_madera_{ck}")
-            up_tela = st.file_uploader("Muestra de tela (opcional):", type=IMG_TYPES, accept_multiple_files=True, key=f"uni_tela_{ck}")
-            up_ref = st.file_uploader("Referencias extra (opcional):", type=IMG_TYPES, accept_multiple_files=True, key=f"uni_ref_{ck}")
-
-            st.markdown('<div class="uni-title">📐 2. Confirma las medidas (cm)</div>', unsafe_allow_html=True)
-            src_key = f"uni_med_src_{ck}"
-            if src_key not in st.session_state or st.session_state[src_key] != medidas:
-                d = ups.parse_dimensions(tipo, medidas)
-                st.session_state[f"uni_w_{ck}"] = float(d["width_cm"] or 0)
-                st.session_state[f"uni_h_{ck}"] = float(d["height_cm"] or 0)
-                st.session_state[f"uni_d_{ck}"] = float(d["depth_cm"] or 0)
-                st.session_state[f"uni_diam_{ck}"] = float(d["diam_cm"] or 0)
-                st.session_state[src_key] = medidas
-            c1, c2, c3, c4 = st.columns(4)
-            with c1:
-                w = _num("Ancho", f"uni_w_{ck}")
-            with c2:
-                h = _num("Alto", f"uni_h_{ck}")
-            with c3:
-                d_ = _num("Fondo / grosor", f"uni_d_{ck}", "En espejos y piezas de pared, es el grosor.")
-            with c4:
-                diam = _num("Diámetro", f"uni_diam_{ck}", "Solo para piezas redondas.")
-            medidas_final = ups.compose_dimensions_text(w, d_, h, diam)
-            dims_now = ups.parse_dimensions(tipo, medidas_final)
-            for msg in ups.sanity_warnings(dims_now["category"], w, d_, h, diam):
-                st.warning(msg)
-
-            st.markdown('<div class="uni-title">🎯 3. ¿Qué quieres generar?</div>', unsafe_allow_html=True)
-            mode_label = st.radio("Modo:", list(ups.MODES.values()), key=f"uni_mode_{ck}", label_visibility="collapsed")
+        with h_mode:
+            mode_label = st.selectbox(
+                "Modo",
+                mode_labels,
+                key="uni_keep_mode",
+                label_visibility="collapsed",
+            )
             mode = next(k for k, v in ups.MODES.items() if v == mode_label)
 
-            vista_id = "vista_frontal"
-            material_mode = "wood_only"
-            if mode == "vista_suelta":
-                vsel = st.selectbox("Vista:", list(VIEW_LABELS.values()), key=f"uni_vista_{ck}")
-                vista_id = next(k for k, v in VIEW_LABELS.items() if v == vsel)
-            if mode == "material":
-                msel = st.radio("Material a cambiar:", list(MATERIAL_MODES.keys()), horizontal=True, key=f"uni_matmode_{ck}")
-                material_mode = MATERIAL_MODES[msel]
+        vista_id = "vista_frontal"
+        material_mode = "wood_only"
+        if h_sub is not None:
+            with h_sub:
+                if mode == "vista_suelta":
+                    view_labels = list(VIEW_LABELS.values())
+                    if st.session_state.get("uni_keep_vista") not in view_labels:
+                        st.session_state["uni_keep_vista"] = view_labels[0]
+                    vsel = st.selectbox("Vista", view_labels, key="uni_keep_vista", label_visibility="collapsed")
+                    vista_id = next(k for k, v in VIEW_LABELS.items() if v == vsel)
+                elif mode == "material":
+                    mat_labels = list(MATERIAL_MODES.keys())
+                    if st.session_state.get("uni_keep_matmode") not in mat_labels:
+                        st.session_state["uni_keep_matmode"] = mat_labels[0]
+                    msel = st.selectbox("Material", mat_labels, key="uni_keep_matmode", label_visibility="collapsed")
+                    material_mode = MATERIAL_MODES[msel]
 
-            inject_drag_only_uploader_guard()
-            ref_up_v6 = st.file_uploader(
-                "🖼️ Referencias (solo ejemplos)",
-                type=IMG_TYPES,
-                accept_multiple_files=True,
-                key=f"uni_refs_{ck}",
+        with h_sku:
+            sku = render_sku_autofill_bar("uni", inline_header=True)
+            tipo = sku["tipo_mueble"]
+            medidas_final = sku["medidas"]
+
+    # =====================================================================
+    # ÁREA PRINCIPAL (2 COLUMNAS IDÉNTICO A V8): INSUMOS | PROMPTS V6
+    # =====================================================================
+    tick = int(st.session_state.get("v8_render_tick", 0))
+    all_muebles_cat, all_telas_cat, all_maderas_cat = cargar_todo_catalogo_v8(tick)
+
+    col_work, col_out = st.columns([1.2, 1.3], gap="small")
+
+    with col_work:
+        with st.container(border=True):
+            folder_labels = list(FURNITURE_FOLDER_CHOICES.keys())
+            if st.session_state.get("uni_keep_folder") not in folder_labels:
+                st.session_state["uni_keep_folder"] = folder_labels[0]
+
+            c_dir, c_pop = st.columns([1.85, 1.95], gap="small", vertical_alignment="center")
+            with c_dir:
+                folder_label = st.selectbox(
+                    "Carpeta de fotos",
+                    folder_labels,
+                    key="uni_keep_folder",
+                    label_visibility="collapsed",
+                )
+                folder_key = FURNITURE_FOLDER_CHOICES[folder_label]
+
+            if folder_key == "ALL":
+                filtered_muebles = all_muebles_cat
+            else:
+                src_map = {
+                    "RENDER": "RENDER",
+                    "SUBIR": "SUBIR",
+                    "COTIZACION": "Cotización",
+                    "SM_MUEBLERIA": "SM S Mueblería",
+                }
+                want_src = src_map.get(folder_key, folder_key)
+                filtered_muebles = [
+                    m for m in all_muebles_cat if str(m.get("source") or "").upper() == want_src.upper()
+                ]
+
+            total_catalog = len(all_muebles_cat) + len(all_telas_cat) + len(all_maderas_cat)
+            with c_pop:
+                with st.popover(f"🔍 Buscar ({total_catalog})", use_container_width=True):
+                    p_cat = st.selectbox(
+                        "Categoría",
+                        ["🛋️ Muebles", "🧵 Telas", "🪵 Maderas", "🔄 Actualizar Drive"],
+                        key=f"uni_pop_cat_{ck}",
+                        label_visibility="collapsed",
+                    )
+                    if p_cat == "🔄 Actualizar Drive":
+                        sheets_service._invalidate_drive_catalog_caches()
+                        invalidate_v8_catalog_caches()
+                        st.session_state["v8_render_tick"] = tick + 1
+                        st.session_state[f"uni_pop_cat_{ck}"] = "🛋️ Muebles"
+                        st.rerun()
+                    q_txt = st.text_input(
+                        "Buscar",
+                        key=f"uni_pop_q_{ck}",
+                        placeholder="🔍 Nombre de mueble, tela o madera…",
+                        label_visibility="collapsed",
+                    ).strip().upper()
+                    if p_cat == "🧵 Telas":
+                        pool, target_kind = all_telas_cat, "fabric"
+                    elif p_cat == "🪵 Maderas":
+                        pool, target_kind = all_maderas_cat, "wood"
+                    else:
+                        pool, target_kind = all_muebles_cat, "mueble"
+                    matches = [
+                        str(x.get("name") or "").strip()
+                        for x in pool
+                        if str(x.get("name") or "").strip()
+                        and (not q_txt or q_txt in str(x.get("name") or "").upper())
+                    ][:60]
+                    pick_opts = ["➕ Seleccionar resultado…"] + matches
+                    picked_res = st.selectbox(
+                        "Resultados",
+                        pick_opts,
+                        key=f"uni_pop_pick_{ck}",
+                        label_visibility="collapsed",
+                    )
+                    if picked_res and picked_res != "➕ Seleccionar resultado…":
+                        st.session_state[f"uni_apply_pick_{target_kind}_{ck}"] = picked_res
+                        st.rerun()
+
+            m_bytes, m_names, m_source = _select_catalog_item_v6(
+                "mueble", ck, "🛋️ Mueble", filtered_muebles, accept_multiple=True
             )
+
+            needs_fabric = mode in ("catalogo", "vista_suelta") or (mode == "material" and material_mode in ("fabric_only", "dual"))
+            needs_wood = mode in ("catalogo", "vista_suelta") or (mode == "material" and material_mode in ("wood_only", "dual"))
+
+            t_bytes: List[bytes] = []
+            t_names: List[str] = []
+            t_source = ""
+            if needs_fabric:
+                t_bytes, t_names, t_source = _select_catalog_item_v6("fabric", ck, "🧵 Tela", all_telas_cat, accept_multiple=False)
+
+            w_bytes: List[bytes] = []
+            w_names: List[str] = []
+            w_source = ""
+            if needs_wood:
+                w_bytes, w_names, w_source = _select_catalog_item_v6("wood", ck, "🪵 Madera", all_maderas_cat, accept_multiple=False)
+
+            c_rlbl, c_rup = st.columns([1.85, 1.15], gap="small", vertical_alignment="center")
+            with c_rlbl:
+                st.caption("🖼️ Referencias (ejemplos)")
+            with c_rup:
+                ref_up_v6 = st.file_uploader(
+                    "Referencias",
+                    type=IMG_TYPES,
+                    accept_multiple_files=True,
+                    key=f"uni_refs_{ck}",
+                    label_visibility="collapsed",
+                )
             ref_bytes_v6, ref_names_v6 = _read_files(ref_up_v6)
-            notas = st.text_area(
-                "📝 Notas obligatorias para la IA (opcional):",
+
+            notas = st.text_input(
+                "Notas",
                 key=f"uni_notas_{ck}",
-                height=80,
-                placeholder="Ej: roble claro mate, respetar proporciones. Si una imagen salió mal, describe aquí qué falló.",
+                placeholder="📝 Notas opcionales (se integran directo al prompt)",
+                label_visibility="collapsed",
             )
 
-            go = st.button("🚀 GENERAR", type="primary", use_container_width=True, key=f"uni_btn_go_{ck}")
+            b_go, b_clr = st.columns([2.2, 1.0], gap="small")
+            with b_go:
+                go = st.button(f"🚀 {mode_label}", type="primary", use_container_width=True, key=f"uni_btn_go_{ck}")
+            with b_clr:
+                clr_clicked = st.button("🗑️ Borrar", use_container_width=True, key="uni_btn_clear")
+
+            if clr_clicked:
+                _clear_v6_form()
+                st.rerun()
+
+            status = st.empty()
+
+            thumbs: List[Tuple[str, bytes, str]] = []
+            for nm, raw in zip(m_names, m_bytes):
+                thumbs.append((nm, raw, f"🛋️ {m_source or 'Mueble'}"))
+            for wn, wb in zip(w_names, w_bytes):
+                thumbs.append((wn, wb, f"🪵 {w_source or 'Madera'}"))
+            for tn, tb in zip(t_names, t_bytes):
+                thumbs.append((tn, tb, f"🧵 {t_source or 'Tela'}"))
+            for rn, rb in zip(ref_names_v6, ref_bytes_v6):
+                thumbs.append((rn, rb, "🖼️ Ejemplo"))
+            if thumbs:
+                render_v8_photos_strip_76(thumbs, key_prefix=f"uni_{ck}")
 
         if go:
             err = None
-            if not up_mueble:
-                err = "⚠️ Sube al menos la foto del mueble."
-            elif mode == "material" and material_mode in ("wood_only", "dual") and not up_madera:
-                err = "⚠️ Para cambiar madera sube la muestra de madera."
-            elif mode == "material" and material_mode in ("fabric_only", "dual") and not up_tela:
-                err = "⚠️ Para cambiar tela sube la muestra de tela."
+            if not m_bytes:
+                err = "⚠️ Sube o selecciona al menos la foto del mueble."
+            elif mode == "material" and material_mode in ("wood_only", "dual") and not w_bytes:
+                err = "⚠️ Para cambiar madera selecciona o sube la muestra de madera."
+            elif mode == "material" and material_mode in ("fabric_only", "dual") and not t_bytes:
+                err = "⚠️ Para cambiar tela selecciona o sube la muestra de tela."
             if err:
-                st.error(err)
+                status.error(err)
             else:
-                status = st.empty()
                 try:
                     from services.ai_prompt_service_v5 import ai_prompt_service_v5 as v5
 
-                    m_bytes, m_names = _read_files(up_mueble)
-                    w_bytes, w_names = _read_files(up_madera)
-                    t_bytes, t_names = _read_files(up_tela)
-                    r_bytes, r_names = _read_files(up_ref)
                     name = m_names[0].rsplit(".", 1)[0] if m_names else "Mueble"
-
                     notas_ia = "\n".join(
                         p for p in [
                             f"Tipo de mueble: {tipo}" if tipo else "",
@@ -219,20 +446,16 @@ def render_prompt_studio_unified():
                         ] if p
                     )
 
-                    if not v5.get_api_key():
-                        status.info("🧩 Generando prompts en modo local (sin GEMINI_API_KEY)...")
-                    else:
-                        status.info("⏳ Analizando fotos con Gemini Vision...")
+                    status.info("⏳ Analizando fotos y construyendo prompts V6...")
                     f_ana = v5.analyze_furniture_for_enhancement(
-                        furniture_bytes=m_bytes or r_bytes or w_bytes,
-                        reference_bytes=r_bytes,
+                        furniture_bytes=m_bytes or ref_bytes_v6 or w_bytes,
+                        reference_bytes=ref_bytes_v6,
                         wood_bytes=w_bytes,
                         notas_usuario=notas_ia,
                     )
                     w_ana = v5.analyze_material(w_bytes[0], material_type="wood") if w_bytes else None
                     t_ana = v5.analyze_material(t_bytes[0], material_type="fabric") if t_bytes else None
 
-                    status.info("🧩 Construyendo prompts...")
                     res = ups.build_prompts(
                         mode=mode,
                         furniture_name=name,
@@ -245,12 +468,12 @@ def render_prompt_studio_unified():
                         furniture_filenames=m_names,
                         wood_filenames=w_names,
                         fabric_filenames=t_names,
-                        reference_filenames=r_names,
+                        reference_filenames=ref_names_v6,
                         foto_refs={
                             "mueble": ", ".join(m_names),
                             "madera": ", ".join(w_names),
                             "tela": ", ".join(t_names),
-                            "referencia": ", ".join(r_names),
+                            "referencia": ", ".join(ref_names_v6),
                         },
                         vista_id=vista_id,
                         material_mode=material_mode,
@@ -266,47 +489,37 @@ def render_prompt_studio_unified():
                 except Exception as e:  # noqa: BLE001
                     status.error(f"❌ Error al procesar: {e}")
 
-    # ----------------------------------------------------------------- RESULTADOS
-    with right:
+    # =====================================================================
+    # COLUMNA DERECHA: PROMPTS V6 CON FORMATO LIMPIO V8
+    # =====================================================================
+    with col_out:
+        res = st.session_state.get("uni_result")
         with st.container(border=True):
-            st.markdown('<div class="uni-title">✨ Prompts generados</div>', unsafe_allow_html=True)
-            res = st.session_state.get("uni_result")
             if not res:
-                st.caption("Sube la foto, confirma las medidas, elige un modo y pulsa GENERAR.")
+                st.caption("V6 lista · Selecciona foto, elige un modo arriba y pulsa Generar.")
             else:
                 gen_id = int(res.get("gen_id", 0))
+                h_name, h_zip, h_alta = st.columns([1.8, 0.9, 0.9], gap="small", vertical_alignment="center")
+                with h_name:
+                    st.markdown(f"**{res.get('mueble_name', 'Mueble')}** · `V6`")
+                with h_zip:
+                    st.download_button(
+                        "📦 ZIP",
+                        data=_build_zip(res, res.get("mueble_name", "mueble")),
+                        file_name=f"kit_{res.get('mode')}_{res.get('mueble_name', 'mueble')}.zip",
+                        mime="application/zip",
+                        use_container_width=True,
+                        key=f"uni_dl_{ck}_{gen_id}",
+                    )
+                with h_alta:
+                    if st.button("🚀 Subir", use_container_width=True, key=f"uni_goto_alta_{ck}_{gen_id}"):
+                        st.session_state["_pending_active_app"] = "🚀 Alta de Fotos"
+                        st.rerun()
+
                 for msg in res.get("warnings", []):
                     st.warning(msg)
 
-                d = res.get("dims", {})
-                if d.get("diam_cm"):
-                    dims_summary = f"Diámetro {d.get('diam_cm')} · Alto {d.get('height_cm') or '-'} cm"
-                else:
-                    dims_summary = (
-                        f"Ancho {d.get('width_cm') or '-'} · "
-                        f"Alto {d.get('height_cm') or '-'} · Fondo/grosor {d.get('depth_cm') or '-'} cm"
-                    )
-                st.caption(f"Categoría: **{d.get('category')}** · {dims_summary}")
-
-                st.download_button(
-                    "📦 Descargar kit (.zip)",
-                    data=_build_zip(res, res.get("mueble_name", "mueble")),
-                    file_name=f"kit_{res.get('mode')}_{res.get('mueble_name', 'mueble')}.zip",
-                    mime="application/zip",
-                    use_container_width=True,
-                    key=f"uni_dl_{ck}_{gen_id}",
-                )
-
-                copy_photos_v6 = []
-                for _nm, _raw in zip(m_names, m_bytes):
-                    copy_photos_v6.append((_nm, _raw))
-                if wood_bytes:
-                    copy_photos_v6.append((wood_name or "Madera.jpg", wood_bytes))
-                if fabric_bytes:
-                    copy_photos_v6.append((fabric_name or "Tela.jpg", fabric_bytes))
-                for _rn, _rb in zip(ref_names_v6, ref_bytes_v6):
-                    copy_photos_v6.append((f"Ejemplo_{_rn}", _rb))
-
+                copy_photos_v6: List[Tuple[str, bytes]] = [(n, b) for n, b, _ in thumbs]
                 items = res["items"]
                 for _it in items:
                     if isinstance(_it, dict):
@@ -318,40 +531,18 @@ def render_prompt_studio_unified():
                                     reference_names=ref_names_v6,
                                 )
                 if res.get("master_ais"):
-                    res["master_ais"] = integrate_user_comment_into_prompt(res["master_ais"], user_comment=notas.strip(), reference_names=ref_names_v6)
+                    res["master_ais"] = integrate_user_comment_into_prompt(
+                        res["master_ais"], user_comment=notas.strip(), reference_names=ref_names_v6
+                    )
                 if res.get("master_dal"):
-                    res["master_dal"] = integrate_user_comment_into_prompt(res["master_dal"], user_comment=notas.strip(), reference_names=ref_names_v6)
+                    res["master_dal"] = integrate_user_comment_into_prompt(
+                        res["master_dal"], user_comment=notas.strip(), reference_names=ref_names_v6
+                    )
 
                 if len(items) > 1:
-                    fmt = st.radio(
-                        "Formato:",
-                        ["📸 Una imagen por prompt (recomendado)", "⚡ Un solo prompt secuencial con 'foto'"],
-                        horizontal=True,
-                        key=f"uni_fmt_{ck}",
-                    )
-                    if fmt.startswith("⚡") and res.get("master_ais"):
-                        st.warning("El modo secuencial depende de la memoria del chat y puede repetir ángulos. Abre un chat nuevo.")
-                        t1, t2, t3 = st.tabs(["🌐 Google AI Studio", "🤖 ChatGPT", "🎨 Midjourney"])
-                        with t1:
-                            st.text_area("Prompt maestro:", res["master_ais"], height=300, key=f"uni_m_ais_{ck}_{gen_id}")
-                            render_copy_button(res["master_ais"], label="📋 Copiar prompt maestro (AI Studio)", key=f"uni_cpm_ais_{ck}_{gen_id}", photos=copy_photos_v6)
-                        with t2:
-                            st.text_area("Prompt maestro:", res["master_dal"], height=300, key=f"uni_m_dal_{ck}_{gen_id}")
-                            render_copy_button(res["master_dal"], label="📋 Copiar prompt maestro (ChatGPT)", key=f"uni_cpm_dal_{ck}_{gen_id}", photos=copy_photos_v6)
-                        with t3:
-                            st.caption("⚠️ Solo para Midjourney (Discord). No pegar en AI Studio ni ChatGPT.")
-                            st.text_area("Midjourney:", res.get("midjourney", ""), height=140, key=f"uni_m_mj_{ck}_{gen_id}")
-                    else:
-                        tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])
-                        for idx, (tab, item) in enumerate(zip(tabs, items)):
-                            with tab:
-                                _render_item(item, idx, ck, gen_id=gen_id, copy_photos=copy_photos_v6)
+                    tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])
+                    for idx, (tab, item) in enumerate(zip(tabs, items)):
+                        with tab:
+                            _render_item(item, idx, ck, gen_id=gen_id, copy_photos=copy_photos_v6)
                 else:
                     _render_item(items[0], 0, ck, gen_id=gen_id, copy_photos=copy_photos_v6)
-
-                ana = res.get("analysis") or {}
-                if ana:
-                    with st.expander("🔍 Análisis de Gemini Vision", expanded=False):
-                        st.markdown(f"**Mueble:** `{ana.get('furniture_item', 'N/A')}`")
-                        st.markdown(f"**Materiales:** `{ana.get('existing_materials', 'N/A')}`")
-                        st.markdown(f"**Geometría:** `{ana.get('geometric_structure', 'N/A')}`")
