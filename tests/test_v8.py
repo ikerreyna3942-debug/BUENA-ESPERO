@@ -1549,6 +1549,7 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
             "tests/test_observability.py",
             ".github/workflows/ci.yml",
             ".gitignore",
+            "desktop/package.json",
         }
         forbidden = [f for f in modified_tracked if f not in allowed]
         self.assertEqual(

@@ -697,7 +697,7 @@ class SheetsService:
         self._resolved_folder_ids: Dict[str, str] = {}
         self._drive_file_bytes_cache: _BoundedBytesLRU = _BoundedBytesLRU()
         self._drive_api_lock = threading.Lock()
-        self._catalog_disk_cache_path = Path(tempfile.gettempdir()) / "buena_espero_drive_catalog_cache.json"
+        self._catalog_disk_cache_path = Path(tempfile.gettempdir()) / "buena_espero_drive_catalog_cache_v2.json"
         self._load_disk_catalog_cache()
         self._sheet_name_datos_general: Optional[str] = None
         self._sheet_name_fotos_norm: Optional[str] = None
@@ -813,45 +813,100 @@ class SheetsService:
                 )
 
         # 2. Cargar Service Account de respaldo si OAuth no existe o falla
-        sa_creds = None
+        raw_sa_sources: List[str] = []
         env_creds = os.environ.get("GOOGLE_CREDENTIALS_JSON", "").strip()
-        if not env_creds:
-            env_creds = _read_secret_from_streamlit_silent("GOOGLE_CREDENTIALS_JSON")
-        if not env_creds:
-            for local_sa in _candidate_credential_paths("credentials.json"):
-                if local_sa.is_file():
-                    try:
-                        env_creds = local_sa.read_text(encoding="utf-8").strip()
-                        if env_creds:
-                            break
-                    except Exception:
-                        pass
+        if env_creds:
+            raw_sa_sources.append(env_creds)
+        sec_creds = _read_secret_from_streamlit_silent("GOOGLE_CREDENTIALS_JSON")
+        if sec_creds:
+            raw_sa_sources.append(sec_creds)
+        for local_sa in _candidate_credential_paths("credentials.json"):
+            if local_sa.is_file():
+                try:
+                    txt = local_sa.read_text(encoding="utf-8").strip()
+                    if txt:
+                        raw_sa_sources.append(txt)
+                except Exception:
+                    pass
 
-        if env_creds and service_account is not None:
+        sa_candidates: List[Dict[str, Any]] = []
+        seen_sa_emails = set()
+        for raw_sa in raw_sa_sources:
             try:
-                with observe_call("sheets_service", "init_service_account", meta={"auth_mode": "service_account"}):
-                    cred_dict = json.loads(env_creds) if isinstance(env_creds, str) else env_creds
-                    if "private_key" in cred_dict and isinstance(cred_dict["private_key"], str):
-                        cred_dict["private_key"] = cred_dict["private_key"].replace("\\n", "\n")
-                    self.client_email = cred_dict.get("client_email", "")
-                    sa_creds = service_account.Credentials.from_service_account_info(
-                        cred_dict, scopes=self.scopes
-                    )
-                    self._active_creds = sa_creds
-                    self.service = self._build_client("sheets", "v4", sa_creds)
-                    self.drive_service = self._build_client("drive", "v3", sa_creds)
-                    self.connection_status = f"Conectado SA ({self.client_email})"
+                cred_dict = json.loads(raw_sa) if isinstance(raw_sa, str) else dict(raw_sa)
+                if not isinstance(cred_dict, dict) or not cred_dict.get("private_key"):
+                    continue
+                if isinstance(cred_dict["private_key"], str):
+                    cred_dict["private_key"] = cred_dict["private_key"].replace("\\n", "\n")
+                email_key = str(cred_dict.get("client_email") or "").strip().lower()
+                if email_key and email_key in seen_sa_emails:
+                    continue
+                if email_key:
+                    seen_sa_emails.add(email_key)
+                sa_candidates.append(cred_dict)
+            except Exception:
+                continue
+
+        if sa_candidates and service_account is not None:
+            fallback_conn = None
+            last_sa_exc: Optional[Exception] = None
+            need_probe = len(sa_candidates) > 1
+            for cred_dict in sa_candidates:
+                try:
+                    with observe_call("sheets_service", "init_service_account", meta={"auth_mode": "service_account"}):
+                        email = str(cred_dict.get("client_email") or "")
+                        sa_creds = service_account.Credentials.from_service_account_info(
+                            cred_dict, scopes=self.scopes
+                        )
+                        drive_client = self._build_client("drive", "v3", sa_creds)
+                        sheets_client = self._build_client("sheets", "v4", sa_creds)
+                    if fallback_conn is None:
+                        fallback_conn = (email, sa_creds, sheets_client, drive_client)
+                    if not need_probe:
+                        self.client_email = email
+                        self._active_creds = sa_creds
+                        self.service = sheets_client
+                        self.drive_service = drive_client
+                        self.connection_status = f"Conectado SA ({self.client_email})"
+                        return
+                    # Verificar que esta cuenta de servicio realmente tenga acceso a TELAS en Drive
+                    try:
+                        drive_client.files().get(
+                            fileId=TELAS_DRIVE_ID,
+                            fields="id",
+                            supportsAllDrives=True,
+                        ).execute()
+                        self.client_email = email
+                        self._active_creds = sa_creds
+                        self.service = sheets_client
+                        self.drive_service = drive_client
+                        self.connection_status = f"Conectado SA ({self.client_email})"
+                        return
+                    except Exception:
+                        continue
+                except Exception as e:
+                    last_sa_exc = e
+                    continue
+
+            if fallback_conn is not None:
+                email, sa_creds, sheets_client, drive_client = fallback_conn
+                self.client_email = email
+                self._active_creds = sa_creds
+                self.service = sheets_client
+                self.drive_service = drive_client
+                self.connection_status = f"Conectado SA ({self.client_email})"
                 return
-            except Exception as e:
-                self.sa_error = safe_error_text(e, 500)
+
+            if last_sa_exc is not None:
+                self.sa_error = safe_error_text(last_sa_exc, 500)
                 log_event(
                     "sheets.init.sa_failed",
                     service="sheets_service",
                     operation="_init_service",
                     level="error",
                     status="error",
-                    error_class=classify_error(e),
-                    meta={"auth_mode": "service_account", "error": safe_error_text(e, 220)},
+                    error_class=classify_error(last_sa_exc),
+                    meta={"auth_mode": "service_account", "error": safe_error_text(last_sa_exc, 220)},
                 )
 
         if not self.service and not self.drive_service:
