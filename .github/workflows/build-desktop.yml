@@ -31,6 +31,19 @@ jobs:
       - name: Build Python backend bundle (PyInstaller)
         run: pyinstaller --clean --noconfirm packaging/estudio_ia_backend.spec
 
+      - name: Verify Google API discovery docs & certs in bundle
+        shell: python
+        run: |
+          from pathlib import Path
+          root = Path("dist/estudio_ia_backend")
+          drive_docs = list(root.rglob("drive.v3.json"))
+          sheets_docs = list(root.rglob("sheets.v4.json"))
+          certs = list(root.rglob("cacert.pem")) + list(root.rglob("cacerts.txt"))
+          assert drive_docs, "Missing googleapiclient drive.v3.json in PyInstaller bundle!"
+          assert sheets_docs, "Missing googleapiclient sheets.v4.json in PyInstaller bundle!"
+          assert certs, "Missing SSL CA bundle (certifi/httplib2) in PyInstaller bundle!"
+          print("PyInstaller Google API bundle OK:", drive_docs[0], sheets_docs[0], certs[0])
+
       - name: Build Electron Windows installer & portable exe
         working-directory: desktop
         run: |

@@ -713,11 +713,27 @@ class SheetsService:
         self._last_init_attempt = 0.0
 
     def _build_client(self, service_name: str, version: str, creds):
-        """Construye un cliente de Google API con timeout de red para evitar bloqueos."""
+        """Construye un cliente de Google API con timeout de red y respaldo seguro en ejecutables congelados (PyInstaller)."""
+        http_kwargs: Dict[str, Any] = {"timeout": 20}
+        try:
+            import certifi  # type: ignore
+
+            ca_path = certifi.where()
+            if ca_path and os.path.exists(ca_path):
+                http_kwargs["ca_certs"] = ca_path
+        except Exception:
+            pass
+
         if AuthorizedHttp is not None and httplib2 is not None:
-            auth_http = AuthorizedHttp(creds, http=httplib2.Http(timeout=20))
-            return build(service_name, version, http=auth_http, cache_discovery=False)
-        return build(service_name, version, credentials=creds, cache_discovery=False)
+            auth_http = AuthorizedHttp(creds, http=httplib2.Http(**http_kwargs))
+            try:
+                return build(service_name, version, http=auth_http, cache_discovery=False)
+            except Exception:
+                return build(service_name, version, http=auth_http, cache_discovery=False, static_discovery=False)
+        try:
+            return build(service_name, version, credentials=creds, cache_discovery=False)
+        except Exception:
+            return build(service_name, version, credentials=creds, cache_discovery=False, static_discovery=False)
 
     def ensure_connected(self) -> bool:
         """Conecta de forma perezosa con Google Drive y Sheets y reintenta si hubo fallo transitorio."""

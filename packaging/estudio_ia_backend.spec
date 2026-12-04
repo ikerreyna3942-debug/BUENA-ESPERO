@@ -18,7 +18,24 @@ if (REPO_ROOT / ".env.example").is_file():
     datas.append((str(REPO_ROOT / ".env.example"), "."))
 
 datas += collect_data_files("streamlit")
-for pkg in ("streamlit", "altair", "pillow", "google-genai", "google-api-python-client"):
+for data_pkg in ("googleapiclient", "httplib2", "certifi", "google.genai"):
+    try:
+        datas += collect_data_files(data_pkg)
+    except Exception:
+        pass
+
+for pkg in (
+    "streamlit",
+    "altair",
+    "pillow",
+    "google-genai",
+    "google-api-python-client",
+    "google-auth",
+    "google-auth-httplib2",
+    "google-auth-oauthlib",
+    "httplib2",
+    "certifi",
+):
     try:
         datas += copy_metadata(pkg)
     except Exception:
@@ -31,10 +48,29 @@ hiddenimports = [
     "PIL",
     "PIL.Image",
     "PIL.ImageOps",
+    "pillow_heif",
+    "httplib2",
+    "certifi",
+    "requests",
+    "urllib3",
     "google.genai",
+    "google_auth_httplib2",
+    "googleapiclient",
     "googleapiclient.discovery",
+    "googleapiclient.discovery_cache",
+    "googleapiclient.discovery_cache.documents",
+    "googleapiclient.errors",
+    "googleapiclient.http",
+    "google.auth",
+    "google.auth.transport.requests",
+    "google.auth.transport.httplib2",
+    "google.oauth2",
     "google.oauth2.service_account",
     "google.oauth2.credentials",
+    "rsa",
+    "pyasn1",
+    "pyasn1_modules",
+    "cachetools",
     "modules.odoo_catalog",
     "modules.alta_fotos_hub",
     "modules.prompt_studio_unified",
@@ -53,7 +89,7 @@ hiddenimports = [
     "services.unified_prompt_service",
 ]
 
-for pkg in ("modules", "services"):
+for pkg in ("modules", "services", "googleapiclient", "google.auth", "google.oauth2", "httplib2"):
     try:
         hiddenimports += collect_submodules(pkg)
     except Exception:
