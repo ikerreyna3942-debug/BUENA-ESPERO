@@ -1,0 +1,150 @@
+"""Pruebas unitarias para Estudio IA V1.2 (2048×2048) y el integrador semántico de comentarios."""
+
+from __future__ import annotations
+
+import io
+import subprocess
+import sys
+import types
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+if "streamlit" not in sys.modules:
+    _st = types.ModuleType("streamlit")
+    _st_comp = types.ModuleType("streamlit.components")
+    _st_comp_v1 = types.ModuleType("streamlit.components.v1")
+    _st_comp_v1.html = lambda *a, **k: None
+    _st.components = _st_comp
+    _st_comp.v1 = _st_comp_v1
+    sys.modules["streamlit"] = _st
+    sys.modules["streamlit.components"] = _st_comp
+    sys.modules["streamlit.components.v1"] = _st_comp_v1
+
+from modules.ui_helpers import integrate_user_comment_into_prompt
+from services.ai_prompt_service_v1_2 import V1_2_MODES, V1_2_TARGET_PX, ai_prompt_service_v1_2
+from services.comment_integrator import integrate_comment_semantically
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestV1_2AndCommentIntegrator(unittest.TestCase):
+    def test_extraer_mueble_mode_exists_and_is_first(self) -> None:
+        self.assertIn("extraer", V1_2_MODES)
+        self.assertIn("Extraer Mueble", V1_2_MODES["extraer"])
+        self.assertEqual(list(V1_2_MODES.keys())[0], "extraer")
+
+    def test_all_studio_modes_enforce_2048_white_no_shadows_no_set_light_and_no_pink(self) -> None:
+        studio_modes = ("extraer", "solo_tela", "solo_madera", "tela_madera", "hd", "vistas_360")
+        for mode in studio_modes:
+            res = ai_prompt_service_v1_2.generate_mode_prompts(
+                mode=mode,
+                furniture_name="SILLA_VIENA",
+                fabric_name="LINO_NATURAL" if mode in ("solo_tela", "tela_madera") else "",
+                wood_name="PAROTA_BARSA" if mode in ("solo_madera", "tela_madera") else "",
+                fabric_filename="LINO_NATURAL.jpg" if mode in ("solo_tela", "tela_madera") else "",
+                wood_filename="PAROTA_BARSA.jpg" if mode in ("solo_madera", "tela_madera") else "",
+            )
+            self.assertEqual(res["target_px"], 2048)
+            self.assertGreaterEqual(len(res["items"]), 1)
+            for it in res["items"]:
+                prompt = it["google_ai_studio"]
+                self.assertIn("2048 x 2048", prompt, f"Modo {mode} sin 2048 x 2048")
+                self.assertIn("#FFFFFF", prompt, f"Modo {mode} sin #FFFFFF")
+                self.assertIn("shadows already cast ON the furniture", prompt, f"Modo {mode} sin limpieza de sombras sobre el mueble")
+                self.assertIn("harsh set/studio lighting", prompt, f"Modo {mode} sin limpieza de luces del set")
+                self.assertIn("ZERO PINK FILTER", prompt, f"Modo {mode} sin bloqueo de filtro rosa")
+                self.assertIn("pink filter", prompt.lower(), f"Modo {mode} sin negativo pink filter")
+
+    def test_entorno_keeps_interior_and_no_white_bg_but_keeps_2048_and_no_pink(self) -> None:
+        res = ai_prompt_service_v1_2.generate_mode_prompts(
+            mode="entorno",
+            furniture_name="SOFA_MILAN",
+            lugar_casa="Sala moderna luminosa",
+        )
+        prompt = res["items"][0]["google_ai_studio"]
+        self.assertIn("2048 x 2048", prompt)
+        self.assertIn("ZERO PINK FILTER", prompt)
+        self.assertIn("DO NOT modify the fabric color, fabric texture, or geometry", prompt)
+        self.assertNotIn("OUTPUT FORMAT & PURE WHITE #FFFFFF", prompt)
+
+    def test_non_material_modes_explicitly_lock_fabric_color_texture_and_geometry(self) -> None:
+        for mode in ("extraer", "hd", "vistas_360", "entorno", "solo_madera"):
+            res = ai_prompt_service_v1_2.generate_mode_prompts(
+                mode=mode,
+                furniture_name="SILLON_ROMA",
+                wood_name="NOGAL_YOI" if mode == "solo_madera" else "",
+                wood_filename="NOGAL_YOI.jpg" if mode == "solo_madera" else "",
+            )
+            for it in res["items"]:
+                self.assertIn(
+                    "DO NOT modify the fabric color, fabric texture, or geometry",
+                    it["google_ai_studio"],
+                    f"Modo {mode} debe bloquear explícitamente color/textura/geometría de tela",
+                )
+
+    def test_34_derecha_2048_has_all_mandatory_rules(self) -> None:
+        res = ai_prompt_service_v1_2.build_34_derecha_2048_prompts(furniture_name="SOFA_CAPRI")
+        self.assertEqual(res["target_px"], 2048)
+        prompt = res["items"][0]["google_ai_studio"]
+        self.assertIn("FACING TOWARD THE RIGHT", prompt)
+        self.assertIn("2048 x 2048", prompt)
+        self.assertIn("#FFFFFF", prompt)
+        self.assertIn("ZERO PINK FILTER", prompt)
+        self.assertIn("DO NOT modify the fabric color, fabric texture, or geometry", prompt)
+
+    def test_format_image_2048_white_outputs_exact_2048_square(self) -> None:
+        buf = io.BytesIO()
+        Image.new("RGB", (600, 400), (140, 110, 90)).save(buf, format="PNG")
+        out_bytes = ai_prompt_service_v1_2.format_image_2048_white(buf.getvalue(), target_px=V1_2_TARGET_PX)
+        with Image.open(io.BytesIO(out_bytes)) as img:
+            self.assertEqual(img.size, (2048, 2048))
+            self.assertEqual(img.getpixel((0, 0))[:3], (255, 255, 255))
+
+    def test_comment_integrator_weaves_natively_without_meta_note_wrapper(self) -> None:
+        base_res = ai_prompt_service_v1_2.generate_mode_prompts(
+            mode="extraer",
+            furniture_name="SILLA_LIMA",
+        )
+        base_prompt = base_res["items"][0]["google_ai_studio"]
+        woven = integrate_comment_semantically(
+            base_prompt,
+            "quitar cojines decorativos y patas negras",
+            allow_ai=False,
+        )
+        self.assertNotIn("DIRECTIVA ACTIVA DEL USUARIO", woven)
+        self.assertNotIn("NOTA DEL USUARIO", woven.upper())
+        self.assertIn("matte black", woven.lower())
+        self.assertIn("remove the specified cushions", woven.lower())
+        # También verificar integrate_user_comment_into_prompt (usado por V6/V7/V8)
+        v8_woven = integrate_user_comment_into_prompt(
+            base_prompt + "\n- MANDATORY USER NOTES: quitar cojines",
+            user_comment="quitar cojines",
+        )
+        self.assertNotIn("DIRECTIVA ACTIVA DEL USUARIO", v8_woven)
+        self.assertNotIn("MANDATORY USER NOTES", v8_woven)
+
+    def test_comment_requesting_pink_relaxes_pink_ban_on_furniture_only(self) -> None:
+        res = ai_prompt_service_v1_2.generate_mode_prompts(
+            mode="extraer",
+            furniture_name="SILLA_VIENA",
+            notas_usuario="hacer la tela en tono rosa palo suave",
+        )
+        prompt = res["items"][0]["google_ai_studio"]
+        self.assertNotIn("pink filter", prompt.lower())
+        self.assertIn("#FFFFFF", prompt)
+
+    def test_v1_files_remain_100_percent_untouched(self) -> None:
+        proc = subprocess.run(
+            ["git", "diff", "--name-only", "modules/prompt_studio_v1.py", "services/ai_prompt_service_v1.py"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(proc.stdout.strip(), "", "V1 no debe modificarse")
+
+
+if __name__ == "__main__":
+    unittest.main()

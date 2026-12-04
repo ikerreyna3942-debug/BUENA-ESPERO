@@ -376,7 +376,7 @@ def main():
         )
     with c_ver:
         if active_app == "🤖 Prompts + IA":
-            _valid_versions = ["🤖 V8", "V7", "V6", "V1"]
+            _valid_versions = ["🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]
             if st.session_state.get("sidebar_version") not in _valid_versions:
                 st.session_state["sidebar_version"] = "🤖 V8"
             ver_raw = st.selectbox(
@@ -386,7 +386,10 @@ def main():
                 key="sidebar_version",
                 label_visibility="collapsed",
             )
-            version = "V8" if "V8" in ver_raw else ("V7" if "V7" in ver_raw else ver_raw)
+            version = (
+                "V8" if "V8" in ver_raw
+                else ("V1.2" if "V1.2" in ver_raw else ("V7" if "V7" in ver_raw else ver_raw))
+            )
         else:
             version = "V8"
             if st.button("← Prompts", use_container_width=True, key="btn_back_prompts"):
@@ -425,6 +428,10 @@ def main():
         set_run_context("studio_v8")
         from modules.prompt_studio_v8 import render_prompt_studio_v8
         render_prompt_studio_v8()
+    elif version == "V1.2":
+        set_run_context("studio_v1_2")
+        from modules.prompt_studio_v1_2 import render_prompt_studio_v1_2
+        render_prompt_studio_v1_2()
     elif version == "V7":
         set_run_context("studio_v7")
         from modules.prompt_studio_v7 import render_prompt_studio_v7

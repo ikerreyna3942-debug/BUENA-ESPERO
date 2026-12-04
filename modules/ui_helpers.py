@@ -296,19 +296,21 @@ def integrate_user_comment_into_prompt(
     user_comment: str = "",
     reference_names: Optional[List[str]] = None,
 ) -> str:
-    """Integra los comentarios del usuario como directivas activas del prompt y declara fotos referenciales como solo ejemplos."""
+    """Analiza e integra los comentarios del usuario directamente dentro del cuerpo del prompt (nunca como nota aparte) y declara fotos referenciales como solo ejemplos."""
     base = str(prompt_text or "").strip()
     if not base:
         return base
     comment_clean = str(user_comment or "").strip()
     refs_clean = [str(r).strip() for r in (reference_names or []) if str(r).strip()]
-    additions: List[str] = []
 
-    if comment_clean and comment_clean.lower() not in base.lower():
-        additions.append(
-            f"DIRECTIVA ACTIVA DEL USUARIO (INTEGRADA EN LA EJECUCIÓN): {comment_clean}. "
-            "Aplica este ajuste directamente sobre el resultado final respetando proporciones, geometría y acabado real del mueble."
-        )
+    out = base
+    if comment_clean:
+        try:
+            from services.comment_integrator import integrate_comment_semantically
+            out = integrate_comment_semantically(out, comment_clean, allow_ai=True)
+        except Exception:
+            out = base
+
     if refs_clean:
         ref_list = ", ".join(refs_clean)
         ref_line = (
@@ -316,12 +318,10 @@ def integrate_user_comment_into_prompt(
             "Usa estas imágenes únicamente como referencia de estilo, iluminación, encuadre o ambientación; "
             "conserva 100% la estructura, forma y diseño exacto del mueble principal."
         )
-        if "SOLO EJEMPLOS VISUALES" not in base:
-            additions.append(ref_line)
+        if "SOLO EJEMPLOS VISUALES" not in out:
+            out = out + "\n\n" + ref_line
 
-    if not additions:
-        return base
-    return base + "\n\n" + "\n".join(additions)
+    return out
 
 
 def prepare_exact_copy_image_bytes(raw_bytes: bytes) -> tuple[bytes, str]:

@@ -178,7 +178,7 @@ class TestRule1CleanSingleLineUI(unittest.TestCase):
         self.assertIn("display: none !important;", src)
         self.assertIn("st.columns([1.15, 0.72, 3.13]", src)
         self.assertIn("st.selectbox(", src)
-        self.assertIn('["🤖 V8", "V7", "V6", "V1"]', src)
+        self.assertIn('["🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]', src)
         # Defensive stale session fallback to V8
         self.assertIn('st.session_state["sidebar_version"] = "🤖 V8"', src)
 
