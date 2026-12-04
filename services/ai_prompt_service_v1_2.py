@@ -43,36 +43,26 @@ V1_2_ENTORNO_ROOMS: Tuple[str, ...] = (
 )
 
 _WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK = (
-    "OUTPUT FORMAT & PURE WHITE #FFFFFF (2048 x 2048 PX): "
-    "Output an exact 2048 x 2048 px (1:1 square) commercial catalog photograph with the furniture perfectly CENTERED "
-    "(~74% of canvas, clean balanced white margins on all 4 sides) on a 100% pure seamless solid white background "
-    "(#FFFFFF, RGB 255,255,255).\n"
-    "ZERO SHADOWS & ZERO SET LIGHTING ON FURNITURE: Completely eliminate ALL shadows — 0% ground/floor shadow, "
-    "0% contact shadow under legs, 0% drop shadow, AND completely remove any shadows already cast ON the furniture "
-    "itself by original set/studio lights. Also REMOVE all harsh set/studio lighting, directional light falloff, "
-    "blown highlights, hotspots, and specular glare/reflections already present on the furniture surfaces "
-    "(fabric, wood, and frame); illuminate the entire piece with clean, flat, even, neutral diffused lighting."
+    "FORMAT & BACKGROUND (2048 x 2048 px, 1:1): Center the furniture (~74% frame, even margins) on pure solid white #FFFFFF (RGB 255,255,255).\n"
+    "ZERO SHADOWS & ZERO SET LIGHTING: Remove ALL shadows (0% floor, contact, drop, and any shadows already cast ON the furniture by set lights). "
+    "Remove all harsh set/studio lighting, glare, hotspots, and reflections on wood and fabric; use flat, even, neutral diffused lighting."
 )
 
 _NO_MODIFY_MATERIAL_LOCK = (
-    "MATERIAL & GEOMETRY LOCK (MANDATORY): DO NOT modify the fabric color, fabric texture, or geometry. "
-    "Preserve the exact original fabric color, weave texture, wood tone/grain, seams, folds, cushions, legs, "
-    "proportions, and 3D structural geometry identically to the source photo."
+    "STRICT LOCK: DO NOT modify the fabric color, fabric texture, or geometry. "
+    "Keep exact original color, weave, wood grain, folds, proportions, and 3D shape identical to the source."
 )
 
 _NO_PINK_FILTER_RULE = (
-    "COLOR BALANCE (MANDATORY — ZERO PINK FILTER): Use strict neutral D65 daylight white balance. "
-    "NEVER apply any pink, magenta, or warm-rosy filter, tint, or color cast anywhere on the furniture or white background."
+    "COLOR BALANCE (ZERO PINK FILTER): Strict neutral D65 white balance. "
+    "NEVER apply any pink, magenta, or rosy filter/tint/cast on the furniture or white background."
 )
 
-_NO_PINK_NEG = (
-    "pink filter, pink tint, pink cast, magenta cast, magenta tint, rosy hue, warm rosy color shift, color cast"
-)
+_NO_PINK_NEG = "pink filter, pink tint, pink cast, magenta cast, rosy hue, color cast"
 
 _STUDIO_WHITE_NEG = (
-    "shadows, ground shadow, contact shadow, drop shadow, cast shadows on furniture, set lighting shadows on furniture, "
-    "harsh studio lighting, lighting glare, specular highlights, floor reflections, grey background, off-white background, "
-    "dark background, room environment, props, text, typography, numbers, watermark, collage"
+    "shadows, ground shadow, contact shadow, drop shadow, cast shadows on furniture, "
+    "harsh studio lighting, glare, reflections, grey background, dark background, room, props, text, watermark, collage"
 )
 
 
@@ -265,18 +255,15 @@ class AIPromptServiceV1_2:
             guide = self._build_guide(f_files, ref_filenames=ref_filenames)
             furn_refs = _img_refs_str(1, num_furn)
             prompt_ais = (
-                f"INSTRUCTION: Use {furn_refs} of '{furniture_name}' ({furn_item}) as the absolute single truth reference.\n\n"
-                f"GENERATE: Cleanly extract and isolate ONLY this exact furniture piece ({geom_struct}) at exact 2048 x 2048 px.{dim_note}\n\n"
-                f"{_NO_MODIFY_MATERIAL_LOCK} Keep the exact original color ({orig_color}) and original materials ({orig_mats}) 100% untouched.\n\n"
-                f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n\n"
+                f"GENERATE: Extract ONLY '{furniture_name}' ({furn_item}) from {furn_refs} at 2048 x 2048 px.{dim_note}\n"
+                f"{_NO_MODIFY_MATERIAL_LOCK} ({orig_color}; {orig_mats}).\n"
+                f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
                 f"{cb_rule}\n"
-                "CRITICAL: DO NOT include any text, numbers, color names, or color palettes in the image.\n\n"
-                f"Negative Prompt:\n"
-                f"modified fabric color, modified fabric texture, changed geometry, redesigned furniture, {pink_neg}, {_STUDIO_WHITE_NEG}"
+                f"Negative Prompt: modified fabric color, modified fabric texture, changed geometry, {pink_neg}, {_STUDIO_WHITE_NEG}"
             )
             prompt_mj = (
-                f"Commercial product cutout of exact {furn_item}, centered on pure solid white #FFFFFF, 2048x2048, "
-                f"zero shadows, zero set lighting glare on furniture, neutral D65 white balance, do not modify fabric color texture or geometry "
+                f"Commercial cutout of exact {furn_item}, centered on pure white #FFFFFF, 2048x2048, "
+                f"0% shadows, 0% set glare, neutral D65, preserve original color texture and geometry "
                 f"--ar 1:1 --v 6.1 --style raw --no shadow, glare, pink filter, magenta cast, grey background, text"
             )
             items = [
@@ -302,18 +289,15 @@ class AIPromptServiceV1_2:
             guide = self._build_guide(f_files, ref_filenames=ref_filenames)
             furn_refs = _img_refs_str(1, num_furn)
             prompt_ais = (
-                f"INSTRUCTION: Use {furn_refs} of '{furniture_name}' ({furn_item}) as the absolute single truth reference. "
-                "This is a faithful image restoration, cleanup, and 2048 x 2048 px super-resolution upscale task ONLY.\n\n"
-                f"GENERATE: Restore crisp 8K detail and realistic micro-fiber/wood-grain clarity on the exact furniture ({geom_struct}) at exact 2048 x 2048 px.{dim_note}\n\n"
-                f"{_NO_MODIFY_MATERIAL_LOCK} Keep the exact original color palette ({orig_color}) and original textures ({orig_mats}) with zero color drift, no warming, no cooling, and no invented patterns.\n\n"
-                f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n\n"
-                f"{cb_rule}\n\n"
-                f"Negative Prompt:\n"
-                f"modified fabric color, modified fabric texture, changed geometry, redesigned furniture, fake pattern, oversmoothing, blur, melted texture, {pink_neg}, {_STUDIO_WHITE_NEG}"
+                f"GENERATE: Faithful 8K restoration & upscale ONLY of '{furniture_name}' ({furn_item}) from {furn_refs} at 2048 x 2048 px.{dim_note}\n"
+                f"{_NO_MODIFY_MATERIAL_LOCK} Sharpen real weave/grain ({orig_color}; {orig_mats}) with zero color drift or invented patterns.\n"
+                f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
+                f"{cb_rule}\n"
+                f"Negative Prompt: modified fabric color, modified fabric texture, changed geometry, blur, melted texture, {pink_neg}, {_STUDIO_WHITE_NEG}"
             )
             prompt_mj = (
-                f"Ultra-crisp 8K commercial restoration of exact {furn_item}, centered on pure solid white #FFFFFF, 2048x2048, "
-                f"zero shadows, zero set glare, neutral D65 white balance, preserve original color texture and geometry "
+                f"Crisp 8K commercial restoration of exact {furn_item}, centered on pure white #FFFFFF, 2048x2048, "
+                f"0% shadows, 0% set glare, neutral D65, preserve original color texture and geometry "
                 f"--iw 2.0 --ar 1:1 --style raw --stylize 0 --v 6.1 --no shadow, glare, pink cast, magenta tint, altered color"
             )
             items = [
@@ -346,68 +330,48 @@ class AIPromptServiceV1_2:
                 material_first=True,
             )
             f_name = fa.get("name", fabric_name or "selected fabric")
-            f_color = fa.get("color_description", "exact chromatic profile from fabric sample")
-            f_tex = fa.get("texture_detail", "dense micro-woven thread pattern from fabric sample")
+            f_color = fa.get("color_description", "exact fabric sample tone")
+            f_tex = fa.get("texture_detail", "exact fabric sample weave")
             w_name = wa.get("name", wood_name or "selected wood")
-            w_color = wa.get("color_description", "exact natural wood tone from sample")
-            w_tex = wa.get("texture_detail", "natural anatomical wood grain flow")
-            w_fin = wa.get("finish_type", "clean satin-matte finish")
+            w_color = wa.get("color_description", "exact wood sample tone")
+            w_tex = wa.get("texture_detail", "natural wood grain")
+            w_fin = wa.get("finish_type", "satin-matte finish")
 
             if mode == "tela_madera":
                 target_imgs = _img_refs_str(3, num_furn)
                 head = (
-                    f"INSTRUCTION: Meticulously analyze the source fabric macro texture in Image 1 ({f_name}: {f_color}, {f_tex}), "
-                    f"the source wood macro texture in Image 2 ({w_name}: {w_color}, {w_tex}, {w_fin}), and the target furniture in {target_imgs} ('{furn_item}').\n\n"
-                    f"GENERATE: Accurately replace BOTH 100% of the fabric upholstery (entire upholstered shell/casco: outer/inner backrest, armrests, apron/base, sides, AND all cushions) "
-                    f"AND all wooden components (legs, frame, base) of the furniture in {target_imgs} using the exact textures from Image 1 and Image 2 at exact 2048 x 2048 px.{dim_note}"
+                    f"GENERATE: Reupholster 100% of '{furn_item}' in {target_imgs} (entire shell/casco + all cushions) with Image 1 fabric "
+                    f"({f_name}: {f_color}, {f_tex}; ~97% macro-to-real scale, 0% hue shift) AND replace all wood parts with Image 2 wood "
+                    f"({w_name}: {w_color}, {w_tex}, {w_fin}) at 2048 x 2048 px.{dim_note}"
                 )
-                mat_block = (
-                    f"FABRIC CONSTRAINT: Apply the exact weave ({f_tex}) and thread color ({f_color}) from Image 1 uniformly across 100% of the upholstered shell/casco and cushions with 0% hue shift. "
-                    "CRITICAL: Scale down this macro texture dramatically (~97% reduction) to realistic viewing distance while preserving crisp micro-weave detail.\n"
-                    f"WOOD CONSTRAINT: Apply the exact wood grain ({w_tex}), tone ({w_color}), and finish ({w_fin}) from Image 2 to all wooden legs, frames, and bases following natural anatomical grain direction.\n"
-                    f"GEOMETRY & CAMERA LOCK: Strictly preserve the exact 3D structural geometry ({geom_struct}), seams, piping, folds, and lock camera to {cam_angle}."
-                )
-                extra_neg = "partial upholstery, old fabric remaining on shell/casco, generic fabric, solid flat color, oversized macro weave, flat wood, changed geometry"
+                mat_block = f"LOCK: Keep exact 3D geometry ({geom_struct}), seams, folds, and camera ({cam_angle})."
+                extra_neg = "partial upholstery, old fabric on shell/casco, generic fabric, oversized weave, flat wood, changed geometry"
                 lbl, sname, ico = "🎨 Tela + Madera · 2048×2048", "Tela + Madera", "🎨"
             elif mode == "solo_tela":
                 target_imgs = _img_refs_str(2, num_furn)
                 head = (
-                    f"INSTRUCTION: Meticulously analyze the source fabric macro texture in Image 1 ({f_name}: {f_color}, {f_tex}) "
-                    f"and the target furniture in {target_imgs} ('{furn_item}').\n\n"
-                    f"GENERATE: Accurately replace 100% of the fabric upholstery (entire upholstered shell/casco: outer/inner backrest, armrests, base/apron, sides, AND all cushions) "
-                    f"of the furniture in {target_imgs} using the exact fabric from Image 1 at exact 2048 x 2048 px.{dim_note}"
+                    f"GENERATE: Reupholster 100% of '{furn_item}' in {target_imgs} (entire shell/casco + all cushions) with Image 1 fabric "
+                    f"({f_name}: {f_color}, {f_tex}; ~97% macro-to-real scale, 0% hue shift) at 2048 x 2048 px.{dim_note}"
                 )
-                mat_block = (
-                    f"FABRIC CONSTRAINT: Apply the exact weave pattern ({f_tex}) and thread colors ({f_color}) from Image 1 uniformly over 100% of the upholstered shell/casco and cushions with 0% hue shift. "
-                    "CRITICAL: Scale down this macro texture dramatically (~97% reduction) so it looks like realistic finely woven fabric at real viewing distance.\n"
-                    f"PROTECT UNMODIFIED PARTS & GEOMETRY: Keep all wooden/metal legs, bases, and exposed frames 100% identical to {target_imgs}. "
-                    f"Strictly preserve the exact 3D structural geometry ({geom_struct}), seams, piping, folds, and lock camera to {cam_angle}."
-                )
-                extra_neg = "partial upholstery, old fabric remaining on shell/casco, altered wooden legs, generic fabric, flat solid color, oversized weave, changed geometry"
+                mat_block = f"LOCK: Keep wooden/metal legs, bases, 3D geometry ({geom_struct}), seams, folds, and camera ({cam_angle}) 100% untouched."
+                extra_neg = "partial upholstery, old fabric on shell/casco, altered legs, generic fabric, oversized weave, changed geometry"
                 lbl, sname, ico = "🧵 Solo Tela · 2048×2048", "Solo Tela", "🧵"
             else:
                 target_imgs = _img_refs_str(2, num_furn)
                 head = (
-                    f"INSTRUCTION: Meticulously analyze the source wood macro texture in Image 1 ({w_name}: {w_color}, {w_tex}, {w_fin}) "
-                    f"and the target furniture in {target_imgs} ('{furn_item}').\n\n"
-                    f"GENERATE: Accurately replace ONLY the wooden components (legs, frame, base) of the furniture in {target_imgs} using the exact wood grain, finish, and tone from Image 1 at exact 2048 x 2048 px.{dim_note}"
+                    f"GENERATE: Replace ONLY wooden parts (legs, frame, base) of '{furn_item}' in {target_imgs} with Image 1 wood "
+                    f"({w_name}: {w_color}, {w_tex}, {w_fin}; natural grain direction) at 2048 x 2048 px.{dim_note}"
                 )
-                mat_block = (
-                    f"WOOD CONSTRAINT: Apply the exact wood grain flow ({w_tex}), pores, finish ({w_fin}), and color ({w_color}) from Image 1 to all wooden parts (vertical grain on legs, horizontal on rails).\n"
-                    f"UPHOLSTERY & GEOMETRY LOCK (MANDATORY): DO NOT modify the fabric color, fabric texture, or geometry of {target_imgs}. "
-                    f"Keep all fabric upholstery, seams, folds, and 3D structure ({geom_struct}) 100% identical to {target_imgs} and lock camera to {cam_angle}."
-                )
-                extra_neg = "modified fabric color, modified fabric texture, altered upholstery, changed geometry, flat wood color"
+                mat_block = f"{_NO_MODIFY_MATERIAL_LOCK} Lock camera ({cam_angle})."
+                extra_neg = "modified fabric color, modified fabric texture, altered upholstery, changed geometry, flat wood"
                 lbl, sname, ico = "🪵 Solo Madera · 2048×2048", "Solo Madera", "🪵"
 
             prompt_ais = (
-                f"{head}\n\n"
-                f"{mat_block}\n\n"
-                f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n\n"
+                f"{head}\n"
+                f"{mat_block}\n"
+                f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
                 f"{cb_rule}\n"
-                "CRITICAL: DO NOT include any text, numbers, color names, or color palettes in the image.\n\n"
-                f"Negative Prompt:\n"
-                f"{extra_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
+                f"Negative Prompt: {extra_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
             )
             prompt_mj = (
                 f"Commercial catalog photo of exact {furn_item} with exact sample material applied, centered on pure solid white #FFFFFF, "
@@ -451,20 +415,15 @@ class AIPromptServiceV1_2:
                 mat_line = f"{_NO_MODIFY_MATERIAL_LOCK} Keep original color ({orig_color}) and original materials ({orig_mats}) 100% identical."
                 mat_neg = "modified fabric color, modified fabric texture, changed geometry"
             prompt_ais = (
-                f"INSTRUCTION: Use {furn_refs} of '{furniture_name}' ({furn_item}) as the single truth reference for the furniture.\n\n"
-                f"GENERATE: Place this exact furniture piece ({geom_struct}) naturally inside a photorealistic, high-end architectural interior ({lugar_casa}) "
-                f"at exact 2048 x 2048 px (1:1 square).{dim_note}\n\n"
-                f"{mat_line}\n\n"
-                "ENVIRONMENT & LIGHTING: Realistic client-home interior photography with natural daylight, soft realistic contact shadows grounding the furniture on the floor, "
-                "balanced neutral architectural styling, and tasteful non-distracting decor where the furniture remains the clear hero subject.\n\n"
+                f"GENERATE: Place exact '{furniture_name}' ({furn_item}, {geom_struct}) from {furn_refs} inside a photorealistic {lugar_casa} at 2048 x 2048 px.{dim_note}\n"
+                f"{mat_line}\n"
+                "SCENE: Natural daylight, realistic floor contact shadows, tasteful neutral decor with the furniture as hero.\n"
                 f"{cb_rule}\n"
-                "CRITICAL: DO NOT include any text, logos, watermarks, or collage splits.\n\n"
-                f"Negative Prompt:\n"
-                f"{mat_neg}, {pink_neg}, white studio backdrop, floating furniture, distorted proportions, text, watermark, collage"
+                f"Negative Prompt: {mat_neg}, {pink_neg}, white studio backdrop, floating furniture, text, watermark, collage"
             )
             prompt_mj = (
-                f"Editorial architectural interior photo of exact {furn_item} in {lugar_casa}, natural daylight, neutral D65 color balance, "
-                f"2048x2048, photorealistic --ar 1:1 --v 6.1 --style raw --no pink filter, magenta cast, altered geometry, text, watermark"
+                f"Architectural interior photo of exact {furn_item} in {lugar_casa}, natural daylight, neutral D65, "
+                f"2048x2048 --ar 1:1 --v 6.1 --style raw --no pink filter, magenta cast, altered geometry, text"
             )
             items = [
                 self._pack_single_item(
@@ -497,35 +456,31 @@ class AIPromptServiceV1_2:
             )
             furn_refs = _img_refs_str(1, num_furn)
             if has_fab or has_wood:
-                mat_line = "Apply the exact provided material sample(s) consistently across every angle with ~97% realistic micro-scale weave and 0% hue shift."
-                mat_neg = "inconsistent material across views, generic fabric, changed geometry"
+                mat_line = "Apply provided material sample(s) consistently (~97% micro-scale weave, 0% hue shift); keep exact 3D geometry."
+                mat_neg = "inconsistent material, generic fabric, changed geometry"
             else:
-                mat_line = f"{_NO_MODIFY_MATERIAL_LOCK} Keep original color ({orig_color}) and original materials ({orig_mats}) 100% identical across all views."
+                mat_line = f"{_NO_MODIFY_MATERIAL_LOCK} ({orig_color}; {orig_mats})."
                 mat_neg = "modified fabric color, modified fabric texture, changed geometry"
 
             views_spec = [
-                ("frontal", "🖼️ Frontal 0°", "Frontal 0°", "🖼️", "a straight-on eye-level 0-degree front elevation view"),
-                ("34_der", "📐 3/4 Derecha (45°)", "3/4 Derecha", "📐", "a 45-degree three-quarter studio view facing toward the right side of the frame"),
-                ("lateral", "↔️ Lateral 90°", "Lateral 90°", "↔️", "a straight-on 90-degree side profile view facing right"),
-                ("picada", "🔭 Picada Alta", "Picada Alta", "🔭", "an elevated 35-degree high-angle three-quarter studio view"),
-                ("cenital", "⬇️ Superior Cenital", "Cenital 90°", "⬇️", "a strict 90-degree top-down flat overhead plan photograph"),
+                ("frontal", "🖼️ Frontal 0°", "Frontal 0°", "🖼️", "straight-on 0° front view"),
+                ("34_der", "📐 3/4 Derecha (45°)", "3/4 Derecha", "📐", "45° 3/4 view FACING TOWARD THE RIGHT"),
+                ("lateral", "↔️ Lateral 90°", "Lateral 90°", "↔️", "straight-on 90° right side profile"),
+                ("picada", "🔭 Picada Alta", "Picada Alta", "🔭", "35° elevated high-angle 3/4 view"),
+                ("cenital", "⬇️ Superior Cenital", "Cenital 90°", "⬇️", "strict 90° top-down overhead view"),
             ]
             items = []
             for vid, vlbl, vsname, vico, vdesc in views_spec:
                 p_ais = (
-                    f"INSTRUCTION: Analyze {furn_refs} of '{furniture_name}' ({furn_item}) as the absolute single truth reference.\n\n"
-                    f"GENERATE: A standalone photorealistic commercial catalog photograph showing {vdesc} of this exact furniture piece ({geom_struct}) at exact 2048 x 2048 px.{dim_note}\n\n"
-                    f"{mat_line}\n\n"
-                    f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n\n"
+                    f"GENERATE: Single standalone 2048 x 2048 px photo of exact '{furniture_name}' ({furn_item}, {geom_struct}) from {furn_refs} in a {vdesc}.{dim_note}\n"
+                    f"{mat_line}\n"
+                    f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
                     f"{cb_rule}\n"
-                    "CRITICAL: Single standalone image only — NO collage, NO split views, NO text or watermarks.\n\n"
-                    f"Negative Prompt:\n"
-                    f"{mat_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
+                    f"Negative Prompt: {mat_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
                 )
                 p_mj = (
-                    f"Commercial catalog photo of exact {furn_item}, {vdesc}, centered on pure solid white #FFFFFF, 2048x2048, "
-                    f"zero shadows, zero set lighting glare on furniture, neutral D65 white balance "
-                    f"--ar 1:1 --v 6.1 --style raw --no shadow, glare, pink filter, magenta cast, collage, text"
+                    f"Commercial photo of exact {furn_item}, {vdesc}, centered on pure white #FFFFFF, 2048x2048, "
+                    f"0% shadows, 0% set glare, neutral D65 --ar 1:1 --v 6.1 --style raw --no shadow, glare, pink filter, magenta cast, collage, text"
                 )
                 items.append(
                     self._pack_single_item(
@@ -583,7 +538,7 @@ class AIPromptServiceV1_2:
         geom_struct = ma.get("geometric_structure", "the exact same geometry and structural shape")
         orig_color = ma.get("exact_color_palette", "exact original color")
         orig_mats = ma.get("existing_materials", "exact original fabric and wood materials")
-        dim_note = f" Exact real-world dimensions/proportions: {medidas_texto.strip()}." if medidas_texto.strip() else ""
+        dim_note = f" Exact dimensions: {medidas_texto.strip()}." if medidas_texto.strip() else ""
 
         guide = self._build_guide(
             f_files,
@@ -597,25 +552,24 @@ class AIPromptServiceV1_2:
 
         if has_fab and has_wood:
             mat_block = (
-                f"FABRIC CONSTRAINT: Apply 100% uniform coverage of Image 1 ({fa.get('name', fabric_name)}: {fa.get('color_description', 'exact tone')}, {fa.get('texture_detail', 'exact weave')}) "
-                "across the entire upholstered shell/casco AND all cushions (~97% macro-to-real reduction, 0% hue shift).\n"
-                f"WOOD CONSTRAINT: Apply Image 2 ({wa.get('name', wood_name)}: {wa.get('color_description', 'exact tone')}, {wa.get('texture_detail', 'exact grain')}) to all wooden legs, frames, and bases."
+                f"MATERIALS: Reupholster 100% shell/casco + cushions with Image 1 fabric ({fa.get('name', fabric_name)}; ~97% micro-scale, 0% hue shift) "
+                f"AND replace wood parts with Image 2 wood ({wa.get('name', wood_name)})."
             )
             mat_neg = "partial upholstery, old fabric on shell/casco, generic fabric, changed geometry"
         elif has_fab:
             mat_block = (
-                f"FABRIC CONSTRAINT: Apply 100% uniform coverage of Image 1 ({fa.get('name', fabric_name)}: {fa.get('color_description', 'exact tone')}, {fa.get('texture_detail', 'exact weave')}) "
-                "across the entire upholstered shell/casco AND all cushions (~97% macro-to-real reduction, 0% hue shift). Keep wooden/metal legs and bases untouched."
+                f"MATERIALS: Reupholster 100% shell/casco + cushions with Image 1 fabric ({fa.get('name', fabric_name)}; ~97% micro-scale, 0% hue shift). "
+                "Keep wooden/metal legs untouched."
             )
             mat_neg = "partial upholstery, old fabric on shell/casco, altered legs, generic fabric, changed geometry"
         elif has_wood:
             mat_block = (
-                f"WOOD CONSTRAINT: Apply Image 1 ({wa.get('name', wood_name)}: {wa.get('color_description', 'exact tone')}, {wa.get('texture_detail', 'exact grain')}) ONLY to wooden legs, frames, and bases.\n"
-                f"UPHOLSTERY & GEOMETRY LOCK (MANDATORY): DO NOT modify the fabric color, fabric texture, or geometry of {furn_refs}."
+                f"MATERIALS: Replace ONLY wood parts with Image 1 wood ({wa.get('name', wood_name)}).\n"
+                f"{_NO_MODIFY_MATERIAL_LOCK}"
             )
             mat_neg = "modified fabric color, modified fabric texture, altered upholstery, changed geometry"
         else:
-            mat_block = f"{_NO_MODIFY_MATERIAL_LOCK} Keep the exact original color ({orig_color}) and original materials ({orig_mats}) 100% identical."
+            mat_block = f"{_NO_MODIFY_MATERIAL_LOCK} ({orig_color}; {orig_mats})."
             mat_neg = "modified fabric color, modified fabric texture, changed geometry"
 
         cb_rule = _color_balance_clause(notas_usuario)
@@ -623,20 +577,16 @@ class AIPromptServiceV1_2:
         safe_base = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in (furniture_name or "MUEBLE").upper()).strip("_") or "MUEBLE"
 
         prompt_ais = (
-            f"INSTRUCTION: Use {furn_refs} of '{furniture_name}' ({furn_item}) as the absolute single truth reference.\n\n"
-            f"GENERATE: A single standalone 2048 x 2048 px commercial catalog photograph of this exact furniture piece ({geom_struct}) "
-            f"in a clean 45-degree 3/4 perspective angle FACING TOWARD THE RIGHT side of the frame.{dim_note}\n\n"
-            f"{mat_block}\n\n"
-            f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n\n"
+            f"GENERATE: Single standalone 2048 x 2048 px commercial photo of exact '{furniture_name}' ({furn_item}, {geom_struct}) from {furn_refs} "
+            f"at a 45° 3/4 angle FACING TOWARD THE RIGHT (never left, never flat front).{dim_note}\n"
+            f"{mat_block}\n"
+            f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
             f"{cb_rule}\n"
-            "CRITICAL: Facing RIGHT (never left, never flat 0-degree front). Zero text, numbers, watermarks, or collage.\n\n"
-            f"Negative Prompt:\n"
-            f"facing left, frontal flat angle, {mat_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
+            f"Negative Prompt: facing left, frontal flat angle, {mat_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
         )
         prompt_mj = (
-            f"Commercial catalog photograph of exact {furn_item}, 3/4 angle facing right, centered on pure solid white #FFFFFF, 2048x2048, "
-            f"zero shadows, zero set lighting glare on furniture, neutral D65 white balance "
-            f"--ar 1:1 --v 6.1 --style raw --no facing left, shadow, glare, pink filter, magenta cast, text"
+            f"Commercial photo of exact {furn_item}, 3/4 angle facing right, centered on pure white #FFFFFF, 2048x2048, "
+            f"0% shadows, 0% set glare, neutral D65 --ar 1:1 --v 6.1 --style raw --no facing left, shadow, glare, pink filter, magenta cast, text"
         )
 
         item = self._pack_single_item(
