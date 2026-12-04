@@ -278,9 +278,11 @@ def _candidate_credential_paths(filename: str) -> List[Path]:
     if os.name == "nt" and filename == "credentials.json":
         for drv in ("G:", "I:", "H:"):
             for rel_cred in (
+                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\cuenta_servicio_1_proyecto-1.json",
+                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-76d1ddc3a8e7.json",
+                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-3f9680fa0977.json",
                 r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\pagina-web-antigrabity-93310dbd393c.json",
                 r"Mi unidad\PROYECTOS FINALES\PRESENTACION_DISENO\credenciales\service_account.json",
-                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\cuenta_servicio_casa_creata.json",
             ):
                 paths.append(Path(f"{drv}\\{rel_cred}"))
     return paths
