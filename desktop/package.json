@@ -1,6 +1,6 @@
 {
   "name": "estudio-ia-prompts-odoo",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Estudio IA Independiente — Prompts + Alta de Odoo 100% (Windows / macOS).",
   "main": "main.js",
   "scripts": {

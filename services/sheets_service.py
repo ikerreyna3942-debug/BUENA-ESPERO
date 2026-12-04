@@ -697,7 +697,7 @@ class SheetsService:
         self._resolved_folder_ids: Dict[str, str] = {}
         self._drive_file_bytes_cache: _BoundedBytesLRU = _BoundedBytesLRU()
         self._drive_api_lock = threading.Lock()
-        self._catalog_disk_cache_path = Path(tempfile.gettempdir()) / "buena_espero_drive_catalog_cache_v2.json"
+        self._catalog_disk_cache_path = Path(tempfile.gettempdir()) / "buena_espero_drive_catalog_cache_v3.json"
         self._load_disk_catalog_cache()
         self._sheet_name_datos_general: Optional[str] = None
         self._sheet_name_fotos_norm: Optional[str] = None
@@ -869,13 +869,17 @@ class SheetsService:
                         self.drive_service = drive_client
                         self.connection_status = f"Conectado SA ({self.client_email})"
                         return
-                    # Verificar que esta cuenta de servicio realmente tenga acceso a TELAS en Drive
+                    # Verificar que esta cuenta de servicio realmente pueda LISTAR archivos dentro de TELAS
                     try:
-                        drive_client.files().get(
-                            fileId=TELAS_DRIVE_ID,
-                            fields="id",
+                        probe_res = drive_client.files().list(
+                            q=f"'{TELAS_DRIVE_ID}' in parents and trashed = false",
+                            pageSize=1,
+                            fields="files(id)",
                             supportsAllDrives=True,
+                            includeItemsFromAllDrives=True,
                         ).execute()
+                        if not (probe_res or {}).get("files"):
+                            continue
                         self.client_email = email
                         self._active_creds = sa_creds
                         self.service = sheets_client
@@ -918,7 +922,7 @@ class SheetsService:
                 data = json.loads(self._catalog_disk_cache_path.read_text(encoding="utf-8"))
                 ts = float(data.get("ts", time.time()))
                 for k, v in (data.get("folders") or {}).items():
-                    if isinstance(v, list):
+                    if isinstance(v, list) and len(v) > 0:
                         self._drive_folder_tree_cache[k] = (ts, v)
                 for rk, rv in (data.get("resolved_ids") or {}).items():
                     if isinstance(rv, str) and rv:
@@ -931,7 +935,7 @@ class SheetsService:
             folders_payload = {
                 k: v[1]
                 for k, v in self._drive_folder_tree_cache.items()
-                if isinstance(v, tuple) and len(v) == 2
+                if isinstance(v, tuple) and len(v) == 2 and isinstance(v[1], list) and len(v[1]) > 0
             }
             payload = {
                 "ts": time.time(),
@@ -2080,73 +2084,36 @@ class SheetsService:
             while current_level and depth <= max_depth:
                 parent_ids = list(current_level.keys())
                 next_level: Dict[str, List[tuple]] = {}
-                for start in range(0, len(parent_ids), 25):
-                    batch_ids = parent_ids[start:start + 25]
-                    parent_clause = " or ".join(f"'{pid}' in parents" for pid in batch_ids)
-                    query = f"({parent_clause}) and trashed = false"
-                    page_token = None
+                # En depth == 0 consultar cada carpeta raíz por separado: en Drive API v3,
+                # mezclar una carpeta sin permiso con carpetas compartidas en un mismo OR
+                # puede devolver files=[] (HTTP 200) para TODO el lote.
+                chunk_size = 1 if depth == 0 else 25
+
+                def _fetch_batch_files(ids_group: List[str]) -> Tuple[List[Dict[str, Any]], bool]:
+                    nonlocal api_calls, had_error
+                    p_clause = " or ".join(f"'{pid}' in parents" for pid in ids_group)
+                    q_str = f"({p_clause}) and trashed = false"
+                    p_token = None
+                    batch_files: List[Dict[str, Any]] = []
+                    batch_failed = False
                     try:
                         while True:
                             api_calls += 1
                             with self._drive_api_lock:
                                 res = self.drive_service.files().list(
-                                    q=query,
+                                    q=q_str,
                                     fields="nextPageToken,files(id,name,mimeType,parents,thumbnailLink,shortcutDetails)",
                                     pageSize=1000,
-                                    pageToken=page_token,
+                                    pageToken=p_token,
                                     supportsAllDrives=True,
                                     includeItemsFromAllDrives=True,
                                 ).execute()
-                            for f in res.get("files", []):
-                                f_id = f.get("id", "")
-                                name = f.get("name", "")
-                                mime_type = f.get("mimeType", "")
-                                if not f_id or not name or name.startswith("."):
-                                    continue
-                                parents = f.get("parents") or []
-                                matched_owners: List[tuple] = []
-                                for p in parents:
-                                    if p in current_level:
-                                        matched_owners.extend(current_level[p])
-                                if not matched_owners:
-                                    continue
-                                eff_id = f_id
-                                eff_mime = mime_type
-                                if mime_type == shortcut_mime:
-                                    sc = f.get("shortcutDetails") or {}
-                                    target_id = sc.get("targetId", "")
-                                    target_mime = sc.get("targetMimeType", "")
-                                    if target_id:
-                                        eff_id = target_id
-                                    if target_mime:
-                                        eff_mime = target_mime
-
-                                if eff_mime == folder_mime:
-                                    for r_key, _ in matched_owners:
-                                        r_fid_owner = pending_roots.get(r_key)
-                                        if r_fid_owner and eff_id not in subfolders_by_root.setdefault(r_fid_owner, [r_fid_owner]):
-                                            subfolders_by_root[r_fid_owner].append(eff_id)
-                                    if recursive and depth < max_depth and eff_id not in visited_folders:
-                                        visited_folders.add(eff_id)
-                                        for r_key, _ in matched_owners:
-                                            next_level.setdefault(eff_id, []).append((r_key, name))
-                                elif eff_mime.startswith("image/") or name.lower().endswith(image_exts):
-                                    clean_name = os.path.splitext(name)[0].strip()
-                                    t_link = f.get("thumbnailLink", "")
-                                    for r_key, sub_label in matched_owners:
-                                        collected[r_key].append({
-                                            "id": eff_id,
-                                            "name": clean_name,
-                                            "filename": name,
-                                            "link": f"https://drive.google.com/file/d/{eff_id}/view",
-                                            "subcarpeta": sub_label,
-                                            "mimeType": eff_mime,
-                                            "thumbnailLink": t_link,
-                                        })
-                            page_token = res.get("nextPageToken")
-                            if not page_token:
+                            batch_files.extend(res.get("files", []) or [])
+                            p_token = res.get("nextPageToken")
+                            if not p_token:
                                 break
                     except Exception as e:
+                        batch_failed = True
                         had_error = True
                         obs["status"] = "degraded"
                         obs["error_class"] = classify_error(e)
@@ -2157,8 +2124,65 @@ class SheetsService:
                             level="warning",
                             status="degraded",
                             error_class=classify_error(e),
-                            meta={"depth": depth, "batch_size": len(batch_ids), "error": safe_error_text(e, 220)},
+                            meta={"depth": depth, "batch_size": len(ids_group), "error": safe_error_text(e, 220)},
                         )
+                    return batch_files, batch_failed
+
+                for start in range(0, len(parent_ids), chunk_size):
+                    batch_ids = parent_ids[start:start + chunk_size]
+                    fetched_files, failed = _fetch_batch_files(batch_ids)
+                    if (failed or not fetched_files) and len(batch_ids) > 1:
+                        fetched_files = []
+                        for single_pid in batch_ids:
+                            sub_files, _ = _fetch_batch_files([single_pid])
+                            fetched_files.extend(sub_files)
+
+                    for f in fetched_files:
+                        f_id = f.get("id", "")
+                        name = f.get("name", "")
+                        mime_type = f.get("mimeType", "")
+                        if not f_id or not name or name.startswith("."):
+                            continue
+                        parents = f.get("parents") or []
+                        matched_owners: List[tuple] = []
+                        for p in parents:
+                            if p in current_level:
+                                matched_owners.extend(current_level[p])
+                        if not matched_owners:
+                            continue
+                        eff_id = f_id
+                        eff_mime = mime_type
+                        if mime_type == shortcut_mime:
+                            sc = f.get("shortcutDetails") or {}
+                            target_id = sc.get("targetId", "")
+                            target_mime = sc.get("targetMimeType", "")
+                            if target_id:
+                                eff_id = target_id
+                            if target_mime:
+                                eff_mime = target_mime
+
+                        if eff_mime == folder_mime:
+                            for r_key, _ in matched_owners:
+                                r_fid_owner = pending_roots.get(r_key)
+                                if r_fid_owner and eff_id not in subfolders_by_root.setdefault(r_fid_owner, [r_fid_owner]):
+                                    subfolders_by_root[r_fid_owner].append(eff_id)
+                            if recursive and depth < max_depth and eff_id not in visited_folders:
+                                visited_folders.add(eff_id)
+                                for r_key, _ in matched_owners:
+                                    next_level.setdefault(eff_id, []).append((r_key, name))
+                        elif eff_mime.startswith("image/") or name.lower().endswith(image_exts):
+                            clean_name = os.path.splitext(name)[0].strip()
+                            t_link = f.get("thumbnailLink", "")
+                            for r_key, sub_label in matched_owners:
+                                collected[r_key].append({
+                                    "id": eff_id,
+                                    "name": clean_name,
+                                    "filename": name,
+                                    "link": f"https://drive.google.com/file/d/{eff_id}/view",
+                                    "subcarpeta": sub_label,
+                                    "mimeType": eff_mime,
+                                    "thumbnailLink": t_link,
+                                })
                 if not recursive:
                     break
                 current_level = next_level
@@ -2175,7 +2199,7 @@ class SheetsService:
                         seen_ids.add(f["id"])
                         unique_files.append(f)
                 unique_files.sort(key=lambda x: x["name"].upper())
-                if unique_files or not had_error:
+                if unique_files:
                     cache_key = f"{r_fid}:{int(recursive)}:{max_depth}"
                     self._drive_folder_tree_cache[cache_key] = (ts, unique_files)
                     self._drive_subfolder_ids_cache[r_fid] = (ts, list(subfolders_by_root.get(r_fid, [r_fid])))
