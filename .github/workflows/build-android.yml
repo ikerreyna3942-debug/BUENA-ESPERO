@@ -1,0 +1,109 @@
+name: Build Android APK (Estudio IA Prompts + Odoo)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android-app/**'
+      - '.github/workflows/build-android.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Add Android platform & sync Capacitor
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Configure Android permissions and app icon
+        run: |
+          python3 -c '
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          txt = manifest.read_text(encoding="utf-8")
+          perms = [
+              "<uses-permission android:name=\"android.permission.CAMERA\" />",
+              "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />",
+              "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />",
+          ]
+          anchor = "<uses-permission android:name=\"android.permission.INTERNET\" />"
+          for p in perms:
+              if p not in txt and anchor in txt:
+                  txt = txt.replace(anchor, anchor + "\n    " + p, 1)
+          manifest.write_text(txt, encoding="utf-8")
+          '
+          for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
+            if [ -d "$dir" ]; then
+              cp build-assets/icon.png "$dir/ic_launcher.png" || true
+              cp build-assets/icon.png "$dir/ic_launcher_round.png" || true
+              cp build-assets/icon.png "$dir/ic_launcher_foreground.png" || true
+            fi
+          done
+
+      - name: Build Android APK
+        working-directory: android-app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Copy APK artifact
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/Estudio-IA-Prompts-Odoo-Android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Estudio-IA-Prompts-Odoo-Android
+          path: android-app/dist/Estudio-IA-Prompts-Odoo-Android.apk
+          retention-days: 30
+
+  publish-release:
+    name: Publish Downloadable APK Release
+    needs: [build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: Estudio-IA-Prompts-Odoo-Android
+          path: release-files
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="estudio-ia-android-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-files/Estudio-IA-Prompts-Odoo-Android.apk --clobber
+          else
+            gh release create "$TAG" release-files/Estudio-IA-Prompts-Odoo-Android.apk \
+              --title "Estudio IA Prompts + Odoo — Android APK" \
+              --notes "Instalador nativo Android (.apk) para Estudio IA Prompts + Alta de Odoo 100%."
+          fi

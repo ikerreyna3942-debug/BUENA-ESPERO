@@ -1,0 +1,24 @@
+{
+  "appId": "com.anipa.estudioia.prompts",
+  "appName": "Estudio IA Prompts",
+  "webDir": "www",
+  "server": {
+    "url": "https://buena-espero.onrender.com/",
+    "cleartext": false,
+    "allowNavigation": [
+      "buena-espero.onrender.com",
+      "drive.google.com",
+      "docs.google.com",
+      "lh3.googleusercontent.com",
+      "accounts.google.com",
+      "aistudio.google.com",
+      "gemini.google.com",
+      "chatgpt.com"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

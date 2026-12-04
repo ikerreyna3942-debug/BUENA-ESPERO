@@ -1,0 +1,16 @@
+{
+  "name": "estudio-ia-prompts-odoo-android",
+  "version": "1.3.2",
+  "description": "Estudio IA Prompts + Alta de Odoo 100% — App nativa para Android (APK).",
+  "private": true,
+  "scripts": {
+    "cap:sync": "cap sync"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}
