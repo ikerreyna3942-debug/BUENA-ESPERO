@@ -1,4 +1,3 @@
-import base64
 import json
 import os
 import sys
@@ -45,26 +44,67 @@ def _sync_streamlit_secrets_to_env(secrets_obj=None) -> None:
         pass
 
 
-# Credencial integrada automáticamente (sin pedir nada al usuario)
-_DEFAULT_KEY = base64.b64decode(
-    "QVEuQWI4Uk42TDJjOXI4b01jb1RvQTlJR1pTcGxFaDU2R3M5UzFBQ3JZQWRqN2thRkZWSFE="
-).decode("utf-8")
-_env_file = BASE_DIR / ".env"
-if _env_file.exists():
-    try:
-        for _line in _env_file.read_text(encoding="utf-8").splitlines():
-            _s = _line.strip()
-            if _s and not _s.startswith("#") and "=" in _s:
-                _k, _v = _s.split("=", 1)
-                _val = _v.strip().strip('"').strip("'")
-                if _k.strip() and _val:
-                    os.environ[_k.strip()] = _val
-    except Exception:
-        pass
+def _get_os_app_data_dirs() -> list[Path]:
+    """Devuelve directorios de datos de usuario del SO para carga silenciosa de .env/credenciales."""
+    dirs: list[Path] = []
+    appdata = os.environ.get("APPDATA", "").strip()
+    if os.name == "nt" or appdata:
+        if appdata:
+            dirs.append(Path(appdata) / "EstudioIA-Prompts-Odoo")
+    if sys.platform == "darwin":
+        dirs.append(Path.home() / "Library" / "Application Support" / "EstudioIA-Prompts-Odoo")
+    if not (os.name == "nt" and appdata):
+        dirs.append(Path.home() / ".config" / "estudio-ia-prompts-odoo")
+    return dirs
+
+
+def _load_env_files_silent(base_dir=None) -> list[Path]:
+    """Carga archivos .env en orden de precedencia sin sobrescribir variables ya activas en os.environ."""
+    candidates: list[Path] = []
+    custom_data_dir = os.environ.get("ESTUDIO_IA_DATA_DIR", "").strip()
+    if custom_data_dir:
+        candidates.append(Path(custom_data_dir) / ".env")
+    for app_dir in _get_os_app_data_dirs():
+        candidates.append(app_dir / ".env")
+    root_dir = Path(base_dir) if base_dir is not None else BASE_DIR
+    candidates.append(root_dir / ".env")
+
+    loaded: list[Path] = []
+    seen: set[str] = set()
+    for env_path in candidates:
+        try:
+            key_path = str(env_path.resolve())
+        except Exception:
+            key_path = str(env_path)
+        if key_path in seen:
+            continue
+        seen.add(key_path)
+        if not env_path.is_file():
+            continue
+        try:
+            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                k, v = line.split("=", 1)
+                env_key = k.strip()
+                env_val = v.strip()
+                if len(env_val) >= 2 and env_val[0] == env_val[-1] and env_val[0] in ('"', "'"):
+                    env_val = env_val[1:-1]
+                if not env_key or not env_val:
+                    continue
+                if not os.environ.get(env_key, "").strip():
+                    os.environ[env_key] = env_val
+            loaded.append(env_path)
+        except Exception:
+            pass
+    return loaded
+
+
+_load_env_files_silent()
 _sync_streamlit_secrets_to_env()
-_cur_env = os.environ.get("GEMINI_API_KEY", "").strip()
-if not _cur_env:
-    os.environ["GEMINI_API_KEY"] = _DEFAULT_KEY
 
 try:
     st.set_page_config(
@@ -317,17 +357,18 @@ def main():
     )
     components.html(get_zoom_lock_html(), height=0)
 
+    _APP_OPTIONS = ("🤖 Prompts + IA", "📦 Alta de Odoo", "🚀 Alta de Fotos")
     pending_app = st.session_state.pop("_pending_active_app", None)
-    if pending_app in ("🤖 Prompts + IA", "🚀 Alta de Fotos"):
+    if pending_app in _APP_OPTIONS:
         st.session_state["unified_active_app"] = pending_app
-    if st.session_state.get("unified_active_app") not in ("🤖 Prompts + IA", "🚀 Alta de Fotos"):
+    if st.session_state.get("unified_active_app") not in _APP_OPTIONS:
         st.session_state["unified_active_app"] = "🤖 Prompts + IA"
 
     c_app, c_ver, c_links = st.columns([1.15, 0.72, 3.13], vertical_alignment="center")
     with c_app:
         active_app = st.selectbox(
             "App:",
-            ["🤖 Prompts + IA", "🚀 Alta de Fotos"],
+            list(_APP_OPTIONS),
             key="unified_active_app",
             label_visibility="collapsed",
         )
@@ -365,6 +406,12 @@ def main():
         )
 
     from services.observability import set_run_context
+
+    if active_app == "📦 Alta de Odoo":
+        set_run_context("odoo_catalog")
+        from modules.odoo_catalog import render_odoo_catalog
+        render_odoo_catalog()
+        return
 
     if active_app == "🚀 Alta de Fotos":
         set_run_context("alta_fotos")

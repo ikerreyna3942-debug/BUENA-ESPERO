@@ -183,11 +183,11 @@ ROOM_PRESETS: List[str] = [
 
 
 class AIPromptServiceV7:
-    _BUILTIN_KEY_B64 = "QVEuQWI4Uk42TDJjOXI4b01jb1RvQTlJR1pTcGxFaDU2R3M5UzFBQ3JZQWRqN2thRkZWSFE="
+    _BUILTIN_KEY_B64 = ""
 
     def __init__(self) -> None:
-        self._builtin_key = base64.b64decode(self._BUILTIN_KEY_B64).decode("utf-8")
-        self.default_api_key = self._builtin_key
+        self._builtin_key = ""
+        self.default_api_key = ""
         self._clients: Dict[str, Any] = {}
         self._preferred_model: Optional[str] = None
         self._img_quota_exhausted_until: float = 0.0

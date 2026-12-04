@@ -544,8 +544,10 @@ def render_loaded_photos_strip(
         if not exact_bytes:
             continue
         t_bytes = make_thumbnail_bytes(exact_bytes, max_dim=min(200, max(160, img_px * 2)))
+        thumb_mime = "image/jpeg"
         if not t_bytes:
-            continue
+            t_bytes = exact_bytes
+            thumb_mime = exact_mime or "image/jpeg"
         b64_thumb = base64.b64encode(t_bytes).decode("ascii")
         b_hash = hashlib.sha1(raw_b[:4096] + raw_b[-4096:]).hexdigest()[:8]
         uid = hashlib.md5(f"{key_prefix}_{idx}_{lbl}_{len(raw_b)}_{b_hash}".encode("utf-8")).hexdigest()[:8]
@@ -574,7 +576,7 @@ def render_loaded_photos_strip(
         card_blocks.append(
             f'<div class="thumb-card" title="{safe_badge}: {safe_title}">'
             f'<div class="thumb-img-wrap">'
-            f'<img class="thumb-img" src="data:image/jpeg;base64,{b64_thumb}" alt="{safe_title}" />'
+            f'<img class="thumb-img" src="data:{thumb_mime};base64,{b64_thumb}" alt="{safe_title}" />'
             f'</div>'
             f'<span class="thumb-badge">✅ {safe_badge}</span>'
             f'<span class="thumb-name" title="{safe_title}">{safe_lbl}</span>'
@@ -866,54 +868,6 @@ def render_loaded_photos_strip(
                 }});
             }}
 
-            function requestHostBridgeCopyImage(dataUri, fileName) {{
-                return new Promise(function(resolve) {{
-                    var targets = [];
-                    try {{
-                        if (window.top && window.top !== window && typeof window.top.postMessage === "function") {{
-                            targets.push(window.top);
-                        }}
-                    }} catch (e1) {{}}
-                    try {{
-                        if (window.parent && window.parent.parent && window.parent.parent !== window && window.parent.parent !== window.top && typeof window.parent.parent.postMessage === "function") {{
-                            targets.push(window.parent.parent);
-                        }}
-                    }} catch (e2) {{}}
-                    if (!targets.length) {{
-                        resolve(false);
-                        return;
-                    }}
-                    var reqId = "cpimg_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
-                    var done = false;
-                    var timer = setTimeout(function() {{
-                        if (done) return;
-                        done = true;
-                        window.removeEventListener("message", onMsg);
-                        resolve(false);
-                    }}, 1400);
-                    function onMsg(ev) {{
-                        var d = ev && ev.data;
-                        if (!d || d.type !== "CREATA_PROMPTS_COPY_IMAGE_RESULT" || d.requestId !== reqId) return;
-                        if (done) return;
-                        done = true;
-                        clearTimeout(timer);
-                        window.removeEventListener("message", onMsg);
-                        resolve(Boolean(d.ok));
-                    }}
-                    window.addEventListener("message", onMsg);
-                    var payload = {{
-                        type: "CREATA_PROMPTS_COPY_IMAGE",
-                        requestId: reqId,
-                        dataUri: dataUri,
-                        dataUrl: dataUri,
-                        fileName: fileName || "foto.png"
-                    }};
-                    for (var i = 0; i < targets.length; i++) {{
-                        try {{ targets[i].postMessage(payload, "*"); }} catch (ePost) {{}}
-                    }}
-                }});
-            }}
-
             function triggerFallbackDownload(imgSource, blob, fileName) {{
                 var a = document.createElement("a");
                 var revokeUrl = null;
@@ -930,6 +884,21 @@ def render_loaded_photos_strip(
                 if (revokeUrl) {{
                     setTimeout(function() {{ try {{ URL.revokeObjectURL(revokeUrl); }} catch (e) {{}} }}, 4000);
                 }}
+            }}
+
+            function getDesktopBridge() {{
+                var candidates = [window];
+                try {{ if (window.parent && window.parent !== window) candidates.push(window.parent); }} catch (e1) {{}}
+                try {{ if (window.top && window.top !== window && window.top !== window.parent) candidates.push(window.top); }} catch (e2) {{}}
+                for (var i = 0; i < candidates.length; i++) {{
+                    try {{
+                        var w = candidates[i];
+                        if (w && w.estudioIADesktop && typeof w.estudioIADesktop.copyImageDataUrl === "function") {{
+                            return w.estudioIADesktop;
+                        }}
+                    }} catch (e3) {{}}
+                }}
+                return null;
             }}
 
             function bindCopy(btnId, msgId, imgSource, fileName) {{
@@ -953,11 +922,28 @@ def render_loaded_photos_strip(
                         }});
                     var copiedImage = false;
                     try {{
-                        // Nivel 1: Portapapeles directo (ventana actual) — solo imagen PNG, nunca texto
+                        // Nivel 0: Puente nativo de escritorio Electron (window.estudioIADesktop.copyImageDataUrl)
                         try {{
-                            await writePngToWindowClipboard(window, readyPngBlob, activePromise, fileName);
-                            copiedImage = true;
-                        }} catch (eSelf) {{}}
+                            var desktopBridge = getDesktopBridge();
+                            if (desktopBridge) {{
+                                var pngBlob0 = readyPngBlob || await activePromise;
+                                var pngDataUrl = (typeof imgSource === "string" && imgSource.indexOf("data:image/png;base64,") === 0)
+                                    ? imgSource
+                                    : await blobToDataUri(pngBlob0);
+                                var ipcRes = await desktopBridge.copyImageDataUrl(pngDataUrl);
+                                if (ipcRes && ipcRes.ok) {{
+                                    copiedImage = true;
+                                }}
+                            }}
+                        }} catch (eDesktop) {{}}
+
+                        // Nivel 1: Portapapeles directo (ventana actual) — solo imagen PNG, nunca texto
+                        if (!copiedImage) {{
+                            try {{
+                                await writePngToWindowClipboard(window, readyPngBlob, activePromise, fileName);
+                                copiedImage = true;
+                            }} catch (eSelf) {{}}
+                        }}
 
                         // Nivel 2: Documento padre Streamlit del mismo origen (escapa iframe srcdoc sin allow=clipboard-write)
                         if (!copiedImage) {{
@@ -968,15 +954,6 @@ def render_loaded_photos_strip(
                                     copiedImage = true;
                                 }}
                             }} catch (eParent) {{}}
-                        }}
-
-                        // Nivel 3: Puente postMessage al host superior (prompts.html / CREATA Suite)
-                        if (!copiedImage) {{
-                            var resolvedBlob = readyPngBlob || await activePromise;
-                            var bridgeUri = (typeof imgSource === "string" && imgSource.indexOf("data:") === 0)
-                                ? imgSource
-                                : await blobToDataUri(resolvedBlob);
-                            copiedImage = await requestHostBridgeCopyImage(bridgeUri, fileName);
                         }}
 
                         if (copiedImage) {{
@@ -1065,3 +1042,55 @@ def load_drive_file_cached(file_id: str) -> Optional[bytes]:
         return None
     from services.sheets_service import sheets_service
     return sheets_service.get_drive_file_bytes(file_id)
+
+
+def build_resilient_photo_img_html(
+    data_uri: str = "",
+    drive_id: str = "",
+    alt: str = "Foto",
+    size_px: int = 76,
+    extra_class: str = "selected-photo-thumb",
+    border_color: str = "#38BDF8",
+    radius_px: int = 7,
+) -> str:
+    """Construye un tag <img> siempre visible: usa data-URI autenticado o cascada Drive CDN sin referrer."""
+    clean_alt = (
+        str(alt or "Foto")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+    clean_cls = re.sub(r"[^a-zA-Z0-9_\- ]", "", str(extra_class or "selected-photo-thumb"))
+    px = max(32, int(size_px or 76))
+    rad = max(2, int(radius_px or 7))
+    style = (
+        f"width:{px}px;height:{px}px;object-fit:cover;border-radius:{rad}px;"
+        f"border:1px solid {border_color};background:#020617;flex-shrink:0;"
+        f"display:block;transition:transform 0.18s ease;"
+    )
+    uri = str(data_uri or "").strip()
+    fid = re.sub(r"[^a-zA-Z0-9_-]", "", str(drive_id or "").strip())
+
+    if uri:
+        safe_uri = uri.replace('"', "&quot;")
+        return f'<img class="{clean_cls}" src="{safe_uri}" alt="{clean_alt}" style="{style}" />'
+
+    if fid and len(fid) >= 15:
+        w = max(200, min(800, px * 2))
+        primary = f"https://lh3.googleusercontent.com/d/{fid}=w{w}"
+        fb1 = f"https://drive.google.com/thumbnail?id={fid}&sz=w{w}"
+        fb2 = f"https://drive.google.com/uc?export=view&id={fid}"
+        onerror = (
+            f"var s=parseInt(this.dataset.fb||'0',10);"
+            f"if(s===0){{this.dataset.fb='1';this.src='{fb1}';}}"
+            f"else if(s===1){{this.dataset.fb='2';this.src='{fb2}';}}"
+            f"else{{this.onerror=null;}}"
+        )
+        return (
+            f'<img class="{clean_cls}" src="{primary}" alt="{clean_alt}" '
+            f'referrerpolicy="no-referrer" loading="eager" decoding="async" '
+            f'onerror="{onerror}" style="{style}" />'
+        )
+    return ""
+

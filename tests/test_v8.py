@@ -1270,7 +1270,8 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
         self.assertIn("height: 76px;", strip_html)
         self.assertIn("transform: scale(", strip_html)
         self.assertEqual(strip_html.count("🖼️ Copiar foto"), 2)
-        self.assertIn("CREATA_PROMPTS_COPY_IMAGE", strip_html)
+        self.assertIn("estudioIADesktop", strip_html)
+        self.assertNotIn("CREATA_PROMPTS_COPY_IMAGE", strip_html)
         self.assertNotIn("writeText", strip_html)
 
         # Regla 4: Carpetas RENDER + SUBIR (11_rR-qhgM02Sfx9zw7uHU5AwXvTpKD4p) + Cotización + SM_MUEBLERIA, ThreadPoolExecutor y BFS
@@ -1547,6 +1548,7 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
             "tests/test_gemini_contract.py",
             "tests/test_observability.py",
             ".github/workflows/ci.yml",
+            ".gitignore",
         }
         forbidden = [f for f in modified_tracked if f not in allowed]
         self.assertEqual(

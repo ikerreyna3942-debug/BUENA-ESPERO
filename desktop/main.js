@@ -1,0 +1,267 @@
+const { app, BrowserWindow, ipcMain, clipboard, nativeImage, shell, dialog, Menu } = require('electron');
+const { spawn } = require('child_process');
+const http = require('http');
+const path = require('path');
+const fs = require('fs');
+
+const IPC_COPY_IMAGE = 'estudio-ia:copy-image-data-url';
+const IPC_GET_APP_INFO = 'estudio-ia:get-app-info';
+
+let mainWindow = null;
+let splashWindow = null;
+let backendProc = null;
+let isQuitting = false;
+
+function registerIpcHandlers() {
+  ipcMain.handle(IPC_COPY_IMAGE, async (_event, dataUrl) => {
+    try {
+      if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]{16,}$/i.test(dataUrl.trim())) {
+        return { ok: false, error: 'Invalid image data URL' };
+      }
+      const img = nativeImage.createFromDataURL(dataUrl.trim());
+      if (!img || (typeof img.isEmpty === 'function' && img.isEmpty())) {
+        return { ok: false, error: 'Empty or unreadable image payload' };
+      }
+      clipboard.writeImage(img);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err || 'Clipboard write failed') };
+    }
+  });
+
+  ipcMain.handle(IPC_GET_APP_INFO, async () => {
+    return {
+      version: typeof app.getVersion === 'function' ? app.getVersion() : '1.0.0',
+      dataDir: typeof app.getPath === 'function' ? app.getPath('userData') : '',
+    };
+  });
+}
+
+function resolveBackendCommand() {
+  const dataDir = app.getPath('userData');
+  if (app.isPackaged) {
+    const exeName = process.platform === 'win32' ? 'estudio_ia_backend.exe' : 'estudio_ia_backend';
+    const bundledExe = path.join(process.resourcesPath, 'backend', exeName);
+    if (fs.existsSync(bundledExe)) {
+      return {
+        command: bundledExe,
+        args: ['--host', '127.0.0.1', '--port', '0', '--data-dir', dataDir],
+        cwd: path.dirname(bundledExe),
+      };
+    }
+  }
+  const repoRoot = path.resolve(__dirname, '..');
+  const scriptPath = path.join(repoRoot, 'run_desktop_backend.py');
+  const pyCmd = process.env.ESTUDIO_IA_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  return {
+    command: pyCmd,
+    args: [scriptPath, '--host', '127.0.0.1', '--port', '0', '--data-dir', dataDir],
+    cwd: repoRoot,
+  };
+}
+
+function checkHealthOnce(baseUrl) {
+  return new Promise((resolve) => {
+    try {
+      const req = http.get(`${baseUrl.replace(/\/+$/, '')}/_stcore/health`, (res) => {
+        res.resume();
+        resolve(res.statusCode === 200);
+      });
+      req.on('error', () => resolve(false));
+      req.setTimeout(1500, () => {
+        req.destroy();
+        resolve(false);
+      });
+    } catch (_e) {
+      resolve(false);
+    }
+  });
+}
+
+function spawnBackendAndWait(timeoutMs = 35000) {
+  return new Promise((resolve, reject) => {
+    const spec = resolveBackendCommand();
+    const child = spawn(spec.command, spec.args, {
+      cwd: spec.cwd,
+      env: { ...process.env, PYTHONUNBUFFERED: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    backendProc = child;
+
+    let settled = false;
+    let stdoutBuf = '';
+    let stderrTail = '';
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`Timeout iniciando backend local (${timeoutMs} ms). ${stderrTail.slice(-400)}`));
+    }, timeoutMs);
+
+    function finishOk(url) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(url);
+    }
+
+    function finishErr(err) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    }
+
+    child.stdout.on('data', async (chunk) => {
+      stdoutBuf += chunk.toString('utf8');
+      const lines = stdoutBuf.split(/\r?\n/);
+      stdoutBuf = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('{') || !line.endsWith('}')) continue;
+        try {
+          const evt = JSON.parse(line);
+          if (evt && evt.event === 'listening' && evt.url) {
+            const ok = await checkHealthOnce(evt.url);
+            finishOk(evt.url);
+            if (!ok) {
+              // Main window reload handles brief startup races if any
+            }
+          } else if (evt && evt.event === 'error') {
+            finishErr(new Error(evt.error || 'Error iniciando backend local'));
+          }
+        } catch (_e) {}
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      stderrTail += chunk.toString('utf8');
+      if (stderrTail.length > 4000) stderrTail = stderrTail.slice(-4000);
+    });
+
+    child.on('error', (err) => finishErr(err));
+    child.on('exit', (code) => {
+      if (!settled) {
+        finishErr(new Error(`Backend local terminó inesperadamente (código ${code}). ${stderrTail.slice(-400)}`));
+      }
+    });
+  });
+}
+
+function stopBackend() {
+  if (!backendProc || backendProc.killed) return;
+  try {
+    backendProc.kill('SIGTERM');
+  } catch (_e) {
+    try { backendProc.kill(); } catch (_e2) {}
+  }
+  backendProc = null;
+}
+
+function createSplashWindow() {
+  splashWindow = new BrowserWindow({
+    width: 440,
+    height: 300,
+    frame: false,
+    resizable: false,
+    center: true,
+    backgroundColor: '#020617',
+    show: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  splashWindow.loadFile(path.join(__dirname, 'splash.html'));
+}
+
+function createMainWindow(targetUrl) {
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 960,
+    minHeight: 640,
+    title: 'Estudio IA — Prompts + Alta de Odoo',
+    backgroundColor: '#0B1120',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  if (Menu && typeof Menu.setApplicationMenu === 'function') {
+    Menu.setApplicationMenu(null);
+  }
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.close();
+      splashWindow = null;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  mainWindow.loadURL(targetUrl);
+}
+
+registerIpcHandlers();
+
+const gotLock = typeof app.requestSingleInstanceLock === 'function' ? app.requestSingleInstanceLock() : true;
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    createSplashWindow();
+    try {
+      const url = await spawnBackendAndWait(35000);
+      createMainWindow(url);
+    } catch (err) {
+      if (splashWindow && !splashWindow.isDestroyed()) {
+        splashWindow.close();
+        splashWindow = null;
+      }
+      dialog.showErrorBox(
+        'Estudio IA — Error de inicio',
+        `No se pudo iniciar el servidor local de Estudio IA:\n\n${String((err && err.message) || err)}`
+      );
+      stopBackend();
+      app.quit();
+    }
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    stopBackend();
+  });
+
+  app.on('window-all-closed', () => {
+    stopBackend();
+    if (process.platform !== 'darwin' || isQuitting) {
+      app.quit();
+    }
+  });
+}

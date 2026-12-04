@@ -2,7 +2,6 @@ import os
 from typing import Dict, List, Tuple
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from modules.ui_helpers import render_loaded_photos_strip
 from services.ai_prompt_service_v7 import ai_prompt_service_v7
@@ -22,7 +21,6 @@ ODOO_DEST_FOLDERS: Dict[str, Tuple[str, str]] = {
 }
 
 SHEET_TIPOS = ["MUEBLE", "TELA", "MADERA", "SWATCH"]
-ODOO_APP_URL = "https://script.google.com/macros/s/AKfycbxK2PBx3QyzPRCf8jOyh08CfnaDHOFUVTgP18a9Nvc7Iq6Rt4Ie_ceXEA2m4CpHxUA6ng/exec"
 
 
 def is_image_filename(filename: str) -> bool:
@@ -130,8 +128,11 @@ def _render_shared_staging_queue(staging_folder_id: str, staging_label: str) -> 
                 f"({n_imgs} 🖼️ · {n_docs} 📄) visibles en celular, iPad y PC"
             )
 
-            list_h = min(280, max(108, len(staged_items) * 44 + 14))
+            list_h = min(300, max(120, len(staged_items) * 56 + 14))
             with st.container(height=list_h, border=True):
+                import base64 as _b64
+                from modules.ui_helpers import build_resilient_photo_img_html, make_thumbnail_bytes
+
                 for idx_q, item in enumerate(staged_items):
                     fid = item.get("id", "")
                     fname = item.get("name", "archivo")
@@ -141,13 +142,40 @@ def _render_shared_staging_queue(staging_folder_id: str, staging_label: str) -> 
                     web_link = item.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view"
                     safe_nm = fname.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                     meta_txt = f" · {size_lbl}" if size_lbl else ""
+                    thumb_html = ""
+                    if kind == "image" and fid:
+                        data_uri = ""
+                        try:
+                            cached_b = (
+                                sheets_service._drive_file_bytes_cache.get(f"thumb:{fid}")
+                                or sheets_service._drive_file_bytes_cache.get(fid)
+                            )
+                            if not cached_b and idx_q < 8:
+                                cached_b = sheets_service.get_drive_thumbnail_bytes(
+                                    fid, item.get("thumbnailLink", ""), allow_full_fallback=True
+                                )
+                            if cached_b:
+                                tb = make_thumbnail_bytes(cached_b, max_dim=120) or cached_b
+                                data_uri = f"data:image/jpeg;base64,{_b64.b64encode(tb).decode('ascii')}"
+                        except Exception:
+                            data_uri = ""
+                        thumb_html = build_resilient_photo_img_html(
+                            data_uri=data_uri,
+                            drive_id=fid,
+                            alt=fname,
+                            size_px=44,
+                            border_color="#334155",
+                            radius_px=6,
+                        )
 
                     c_info, c_open, c_del = st.columns([2.35, 0.72, 0.48], gap="small", vertical_alignment="center")
                     with c_info:
                         st.markdown(
-                            f'<div style="font-size:11.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" '
-                            f'title="{safe_nm}">{icon} <b>{safe_nm}</b>'
-                            f'<span style="color:#94A3B8;font-size:10px;">{meta_txt}</span></div>',
+                            f'<div style="display:flex;align-items:center;gap:8px;overflow:hidden;" title="{safe_nm}">'
+                            f'{thumb_html}'
+                            f'<div style="font-size:11.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
+                            f'{icon} <b>{safe_nm}</b>'
+                            f'<span style="color:#94A3B8;font-size:10px;">{meta_txt}</span></div></div>',
                             unsafe_allow_html=True,
                         )
                     with c_open:
@@ -208,199 +236,193 @@ def render_alta_fotos_hub() -> None:
 
     default_stem = str(st.session_state.get("v7_last_photo_stem") or "").strip()
 
-    tab_subir, tab_odoo = st.tabs(["🚀 Subida Rápida (Drive + Sheet)", "📦 Portal Alta de Odoo"])
+    h_title, h_odoo = st.columns([2.4, 0.95], gap="small", vertical_alignment="center")
+    with h_title:
+        st.markdown("**🚀 Subida Rápida (Drive + Sheet)**")
+    with h_odoo:
+        if st.button("📦 Abrir Alta de Odoo", use_container_width=True, key=f"alta_goto_odoo_{ak}"):
+            st.session_state["_pending_active_app"] = "📦 Alta de Odoo"
+            st.rerun()
 
-    with tab_subir:
-        with st.container(border=True):
-            c_dest, c_tipo, c_nom = st.columns([1.25, 0.85, 1.55], gap="small", vertical_alignment="center")
-            with c_dest:
-                dest_lbl = st.selectbox(
-                    "Destino",
-                    dest_keys,
-                    key="alta_dest_folder",
-                    on_change=_sync_tipo_from_dest,
-                    label_visibility="collapsed",
-                )
-            with c_tipo:
-                sheet_tipo = st.selectbox(
-                    "Tipo",
-                    SHEET_TIPOS,
-                    key="alta_sheet_tipo",
-                    label_visibility="collapsed",
-                )
-            with c_nom:
-                target_stem = st.text_input(
-                    "Nombre exacto",
-                    value=default_stem,
-                    placeholder="Nombre exacto (vacío = nombre del archivo)",
-                    key=f"alta_name_{ak}",
-                    label_visibility="collapsed",
-                )
-
-            o1, o2, o3 = st.columns([1.1, 1.15, 0.75], gap="small", vertical_alignment="center")
-            with o1:
-                auto_2054 = st.checkbox("📐 2054×2054 #FFFFFF", key="alta_2054")
-            with o2:
-                reg_sheet = st.checkbox("📊 Registrar en Sheet", key="alta_reg")
-            with o3:
-                if st.button("🗑️ Limpiar", use_container_width=True, key=f"alta_clr_{ak}"):
-                    _clear_alta_form(ak)
-
-            up_files = st.file_uploader(
-                "Elegir foto(s) o documento(s)",
-                type=IMG_AND_DOC_TYPES,
-                accept_multiple_files=True,
-                key=f"alta_files_{ak}",
+    with st.container(border=True):
+        c_dest, c_tipo, c_nom = st.columns([1.25, 0.85, 1.55], gap="small", vertical_alignment="center")
+        with c_dest:
+            dest_lbl = st.selectbox(
+                "Destino",
+                dest_keys,
+                key="alta_dest_folder",
+                on_change=_sync_tipo_from_dest,
+                label_visibility="collapsed",
+            )
+        with c_tipo:
+            sheet_tipo = st.selectbox(
+                "Tipo",
+                SHEET_TIPOS,
+                key="alta_sheet_tipo",
+                label_visibility="collapsed",
+            )
+        with c_nom:
+            target_stem = st.text_input(
+                "Nombre exacto",
+                value=default_stem,
+                placeholder="Nombre exacto (vacío = nombre del archivo)",
+                key=f"alta_name_{ak}",
                 label_visibility="collapsed",
             )
 
-            if up_files:
-                thumbs: List[Tuple[str, bytes, str]] = []
-                doc_badges: List[str] = []
-                for idx_f, uf in enumerate(up_files, start=1):
-                    raw_preview = uf.getvalue()
-                    out_fname, _ = resolve_upload_filename(
-                        uf.name, target_stem, idx_f, len(up_files), auto_2054
-                    )
-                    if is_image_filename(uf.name):
-                        thumbs.append((out_fname, raw_preview, f"{sheet_tipo}"))
-                    else:
-                        sz_txt = _format_file_size(len(raw_preview))
-                        doc_badges.append(f"📄 **{out_fname}**" + (f" ({sz_txt})" if sz_txt else ""))
-                if thumbs:
-                    render_loaded_photos_strip(thumbs[:6], key_prefix=f"alta_{ak}")
-                if doc_badges:
-                    st.markdown(" · ".join(doc_badges))
+        o1, o2, o3 = st.columns([1.1, 1.15, 0.75], gap="small", vertical_alignment="center")
+        with o1:
+            auto_2054 = st.checkbox("📐 2054×2054 #FFFFFF", key="alta_2054")
+        with o2:
+            reg_sheet = st.checkbox("📊 Registrar en Sheet", key="alta_reg")
+        with o3:
+            if st.button("🗑️ Limpiar", use_container_width=True, key=f"alta_clr_{ak}"):
+                _clear_alta_form(ak)
 
-                n_files = len(up_files)
-                plural = "s" if n_files != 1 else ""
-                b_drive, b_queue = st.columns([1.15, 1.0], gap="small")
-                with b_drive:
-                    go_drive = st.button(
-                        f"🚀 Subir {n_files} archivo{plural} a Drive + Sheet",
-                        type="primary",
-                        use_container_width=True,
-                        key=f"alta_go_{ak}",
-                    )
-                with b_queue:
-                    go_queue = st.button(
-                        "☁️ Enviar a cola compartida",
-                        use_container_width=True,
-                        key=f"alta_queue_send_{ak}",
-                        help="Sube a la nube para ver exactamente los mismos archivos en celular, iPad y PC",
-                    )
-
-                if go_drive:
-                    folder_id, _ = dest_folders[dest_lbl]
-                    ok_links: List[Tuple[str, str, bool, str]] = []
-                    errs: List[str] = []
-                    with st.spinner("Subiendo a Drive (con permiso público por enlace) y registrando en Sheet..."):
-                        for idx_f, uf in enumerate(up_files, start=1):
-                            raw_bytes = uf.getvalue()
-                            file_is_img = is_image_filename(uf.name)
-                            out_fname, out_stem = resolve_upload_filename(
-                                uf.name, target_stem, idx_f, len(up_files), auto_2054 and file_is_img
-                            )
-                            try:
-                                payload_bytes = raw_bytes
-                                if auto_2054 and file_is_img:
-                                    fmt = ai_prompt_service_v7.format_image_2054_white(raw_bytes, target_px=2054)
-                                    payload_bytes = fmt["png"]
-                                if file_is_img:
-                                    link = sheets_service.upload_image_bytes_to_drive(
-                                        payload_bytes, out_fname, folder_id
-                                    )
-                                else:
-                                    link = sheets_service.upload_file_bytes_to_drive(
-                                        payload_bytes, out_fname, folder_id
-                                    )
-                                if not link:
-                                    errs.append(f"{out_fname}: no se pudo subir a Drive")
-                                    continue
-                                fid = sheets_service.extract_drive_id(link)
-                                is_pub, perm_msg = sheets_service._last_permission_status.get(
-                                    fid, (False, "Permiso no verificado")
-                                )
-                                if reg_sheet and file_is_img:
-                                    sheets_service.register_in_fotos_normalizadas(sheet_tipo, out_stem, link)
-                                ok_links.append((out_fname, link, is_pub, perm_msg))
-                            except Exception as exc:  # noqa: BLE001
-                                errs.append(f"{out_fname}: {exc}")
-
-                    if ok_links:
-                        _invalidate_v7_caches_safe()
-                        st.success(f"✅ {len(ok_links)} archivo(s) subido(s) con nombre exacto.")
-                        for nm, lnk, is_pub, p_msg in ok_links:
-                            badge_perm = "🌐 Cualquiera con el enlace" if is_pub else f"⚠️ {p_msg}"
-                            st.markdown(f"- **{nm}** · {badge_perm} · [Abrir en Drive ↗]({lnk})")
-                    if errs:
-                        st.error("⚠️ " + " | ".join(errs))
-
-                if go_queue:
-                    q_ok: List[Tuple[str, str]] = []
-                    q_err: List[str] = []
-                    with st.spinner("Enviando a la cola compartida en Drive..."):
-                        for idx_f, uf in enumerate(up_files, start=1):
-                            raw_bytes = uf.getvalue()
-                            file_is_img = is_image_filename(uf.name)
-                            out_fname, _ = resolve_upload_filename(
-                                uf.name, target_stem, idx_f, len(up_files), auto_2054 and file_is_img
-                            )
-                            try:
-                                payload_bytes = raw_bytes
-                                if auto_2054 and file_is_img:
-                                    fmt = ai_prompt_service_v7.format_image_2054_white(raw_bytes, target_px=2054)
-                                    payload_bytes = fmt["png"]
-                                link = sheets_service.upload_file_bytes_to_drive(
-                                    payload_bytes, out_fname, staging_folder_id
-                                )
-                                if not link:
-                                    q_err.append(f"{out_fname}: no se pudo subir")
-                                else:
-                                    q_ok.append((out_fname, link))
-                            except Exception as exc:  # noqa: BLE001
-                                q_err.append(f"{out_fname}: {exc}")
-
-                    if q_ok:
-                        _invalidate_v7_caches_safe()
-                        st.success(f"☁️ {len(q_ok)} archivo(s) disponibles ahora en todos tus dispositivos.")
-                        for nm, lnk in q_ok:
-                            st.markdown(f"- **{nm}** · [Abrir en Drive ↗]({lnk})")
-                    if q_err:
-                        st.error("⚠️ " + " | ".join(q_err))
-
-            with st.expander("🔓 Revisar / hacer públicas carpetas de subida (Cualquiera con el enlace)", expanded=False):
-                pa, pb = st.columns(2, gap="small")
-                with pa:
-                    if st.button("🔍 Revisar permisos Odoo", use_container_width=True, key=f"alta_perm_chk_{ak}"):
-                        st.session_state["alta_staging_folder_id"] = sheets_service.resolve_active_staging_folder_id()
-                        lines = []
-                        for lbl_d, (fid_d, _) in dest_folders.items():
-                            info = sheets_service.inspect_drive_item_permissions(fid_d)
-                            lines.append(f"- **{lbl_d}**: {info.get('summary', '⚠️')}")
-                        st.session_state[f"alta_perm_rep_{ak}"] = "\n".join(lines)
-                with pb:
-                    if st.button("🌐 Hacer públicas todas", use_container_width=True, type="primary", key=f"alta_perm_fix_{ak}"):
-                        lines = []
-                        for lbl_d, (fid_d, _) in dest_folders.items():
-                            res_f = sheets_service.repair_folder_public_permissions(fid_d)
-                            lines.append(
-                                f"- **{lbl_d}**: {'🌐 Pública' if res_f.get('folder_public') else '⚠️ ' + str(res_f.get('folder_msg', ''))} "
-                                f"({res_f.get('updated', 0)} fotos actualizadas)"
-                            )
-                        st.session_state[f"alta_perm_rep_{ak}"] = "\n".join(lines)
-                if st.session_state.get(f"alta_perm_rep_{ak}"):
-                    st.markdown(st.session_state[f"alta_perm_rep_{ak}"])
-
-        _render_shared_staging_queue(staging_folder_id, staging_label)
-
-    with tab_odoo:
-        st.markdown(
-            f'<div style="display:flex;justify-content:flex-end;margin-bottom:4px;">'
-            f'<a href="{ODOO_APP_URL}" target="_blank" rel="noopener" '
-            f'style="background:#1E293B;border:1px solid #0284C7;color:#7DD3FC;text-decoration:none;'
-            f'font-size:11px;font-weight:600;padding:3px 10px;border-radius:6px;">↗ Abrir Alta de Odoo en pestaña nueva</a>'
-            f'</div>',
-            unsafe_allow_html=True,
+        up_files = st.file_uploader(
+            "Elegir foto(s) o documento(s)",
+            type=IMG_AND_DOC_TYPES,
+            accept_multiple_files=True,
+            key=f"alta_files_{ak}",
+            label_visibility="collapsed",
         )
-        components.iframe(ODOO_APP_URL, height=760, scrolling=True)
+
+        if up_files:
+            thumbs: List[Tuple[str, bytes, str]] = []
+            doc_badges: List[str] = []
+            for idx_f, uf in enumerate(up_files, start=1):
+                raw_preview = uf.getvalue()
+                out_fname, _ = resolve_upload_filename(
+                    uf.name, target_stem, idx_f, len(up_files), auto_2054
+                )
+                if is_image_filename(uf.name):
+                    thumbs.append((out_fname, raw_preview, f"{sheet_tipo}"))
+                else:
+                    sz_txt = _format_file_size(len(raw_preview))
+                    doc_badges.append(f"📄 **{out_fname}**" + (f" ({sz_txt})" if sz_txt else ""))
+            if thumbs:
+                render_loaded_photos_strip(thumbs[:6], key_prefix=f"alta_{ak}")
+            if doc_badges:
+                st.markdown(" · ".join(doc_badges))
+
+            n_files = len(up_files)
+            plural = "s" if n_files != 1 else ""
+            b_drive, b_queue = st.columns([1.15, 1.0], gap="small")
+            with b_drive:
+                go_drive = st.button(
+                    f"🚀 Subir {n_files} archivo{plural} a Drive + Sheet",
+                    type="primary",
+                    use_container_width=True,
+                    key=f"alta_go_{ak}",
+                )
+            with b_queue:
+                go_queue = st.button(
+                    "☁️ Enviar a cola compartida",
+                    use_container_width=True,
+                    key=f"alta_queue_send_{ak}",
+                    help="Sube a la nube para ver exactamente los mismos archivos en celular, iPad y PC",
+                )
+
+            if go_drive:
+                folder_id, _ = dest_folders[dest_lbl]
+                ok_links: List[Tuple[str, str, bool, str]] = []
+                errs: List[str] = []
+                with st.spinner("Subiendo a Drive (con permiso público por enlace) y registrando en Sheet..."):
+                    for idx_f, uf in enumerate(up_files, start=1):
+                        raw_bytes = uf.getvalue()
+                        file_is_img = is_image_filename(uf.name)
+                        out_fname, out_stem = resolve_upload_filename(
+                            uf.name, target_stem, idx_f, len(up_files), auto_2054 and file_is_img
+                        )
+                        try:
+                            payload_bytes = raw_bytes
+                            if auto_2054 and file_is_img:
+                                fmt = ai_prompt_service_v7.format_image_2054_white(raw_bytes, target_px=2054)
+                                payload_bytes = fmt["png"]
+                            if file_is_img:
+                                link = sheets_service.upload_image_bytes_to_drive(
+                                    payload_bytes, out_fname, folder_id
+                                )
+                            else:
+                                link = sheets_service.upload_file_bytes_to_drive(
+                                    payload_bytes, out_fname, folder_id
+                                )
+                            if not link:
+                                errs.append(f"{out_fname}: no se pudo subir a Drive")
+                                continue
+                            fid = sheets_service.extract_drive_id(link)
+                            is_pub, perm_msg = sheets_service._last_permission_status.get(
+                                fid, (False, "Permiso no verificado")
+                            )
+                            if reg_sheet and file_is_img:
+                                sheets_service.register_in_fotos_normalizadas(sheet_tipo, out_stem, link)
+                            ok_links.append((out_fname, link, is_pub, perm_msg))
+                        except Exception as exc:  # noqa: BLE001
+                            errs.append(f"{out_fname}: {exc}")
+
+                if ok_links:
+                    _invalidate_v7_caches_safe()
+                    st.success(f"✅ {len(ok_links)} archivo(s) subido(s) con nombre exacto.")
+                    for nm, lnk, is_pub, p_msg in ok_links:
+                        badge_perm = "🌐 Cualquiera con el enlace" if is_pub else f"⚠️ {p_msg}"
+                        st.markdown(f"- **{nm}** · {badge_perm} · [Abrir en Drive ↗]({lnk})")
+                if errs:
+                    st.error("⚠️ " + " | ".join(errs))
+
+            if go_queue:
+                q_ok: List[Tuple[str, str]] = []
+                q_err: List[str] = []
+                with st.spinner("Enviando a la cola compartida en Drive..."):
+                    for idx_f, uf in enumerate(up_files, start=1):
+                        raw_bytes = uf.getvalue()
+                        file_is_img = is_image_filename(uf.name)
+                        out_fname, _ = resolve_upload_filename(
+                            uf.name, target_stem, idx_f, len(up_files), auto_2054 and file_is_img
+                        )
+                        try:
+                            payload_bytes = raw_bytes
+                            if auto_2054 and file_is_img:
+                                fmt = ai_prompt_service_v7.format_image_2054_white(raw_bytes, target_px=2054)
+                                payload_bytes = fmt["png"]
+                            link = sheets_service.upload_file_bytes_to_drive(
+                                payload_bytes, out_fname, staging_folder_id
+                            )
+                            if not link:
+                                q_err.append(f"{out_fname}: no se pudo subir")
+                            else:
+                                q_ok.append((out_fname, link))
+                        except Exception as exc:  # noqa: BLE001
+                            q_err.append(f"{out_fname}: {exc}")
+
+                if q_ok:
+                    _invalidate_v7_caches_safe()
+                    st.success(f"☁️ {len(q_ok)} archivo(s) disponibles ahora en todos tus dispositivos.")
+                    for nm, lnk in q_ok:
+                        st.markdown(f"- **{nm}** · [Abrir en Drive ↗]({lnk})")
+                if q_err:
+                    st.error("⚠️ " + " | ".join(q_err))
+
+        with st.expander("🔓 Revisar / hacer públicas carpetas de subida (Cualquiera con el enlace)", expanded=False):
+            pa, pb = st.columns(2, gap="small")
+            with pa:
+                if st.button("🔍 Revisar permisos Odoo", use_container_width=True, key=f"alta_perm_chk_{ak}"):
+                    st.session_state["alta_staging_folder_id"] = sheets_service.resolve_active_staging_folder_id()
+                    lines = []
+                    for lbl_d, (fid_d, _) in dest_folders.items():
+                        info = sheets_service.inspect_drive_item_permissions(fid_d)
+                        lines.append(f"- **{lbl_d}**: {info.get('summary', '⚠️')}")
+                    st.session_state[f"alta_perm_rep_{ak}"] = "\n".join(lines)
+            with pb:
+                if st.button("🌐 Hacer públicas todas", use_container_width=True, type="primary", key=f"alta_perm_fix_{ak}"):
+                    lines = []
+                    for lbl_d, (fid_d, _) in dest_folders.items():
+                        res_f = sheets_service.repair_folder_public_permissions(fid_d)
+                        lines.append(
+                            f"- **{lbl_d}**: {'🌐 Pública' if res_f.get('folder_public') else '⚠️ ' + str(res_f.get('folder_msg', ''))} "
+                            f"({res_f.get('updated', 0)} fotos actualizadas)"
+                        )
+                    st.session_state[f"alta_perm_rep_{ak}"] = "\n".join(lines)
+            if st.session_state.get(f"alta_perm_rep_{ak}"):
+                st.markdown(st.session_state[f"alta_perm_rep_{ak}"])
+
+    _render_shared_staging_queue(staging_folder_id, staging_label)

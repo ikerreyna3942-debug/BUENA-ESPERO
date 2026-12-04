@@ -449,7 +449,8 @@ check(
     and _strip_html.count("🖼️ Copiar foto") == 2
     and _strip_html.find("<img class=\"thumb-img\"") < _strip_html.find("🖼️ Copiar foto")
     and "writePngToWindowClipboard(window.parent" in _strip_html
-    and "CREATA_PROMPTS_COPY_IMAGE" in _strip_html
+    and "estudioIADesktop" in _strip_html
+    and "CREATA_PROMPTS_COPY_IMAGE" not in _strip_html
     and "writeText" not in _strip_html,
 )
 
@@ -798,11 +799,10 @@ check(
 )
 
 check(
-    "tira copiar foto usa Blob directo compatible con Safari/iOS y envía dataUri + dataUrl sin writeText",
+    "tira copiar foto usa Blob directo compatible con Safari/iOS + IPC escritorio copyImageDataUrl sin writeText",
     "new targetWin.File(" not in _strip_html
     and "new File(" not in _strip_html
-    and "dataUri: dataUri" in _strip_html
-    and "dataUrl: dataUri" in _strip_html
+    and "copyImageDataUrl" in _strip_html
     and "SILLON ANKARA.jpg" in _strip_html
     and "writeText" not in _strip_html,
 )

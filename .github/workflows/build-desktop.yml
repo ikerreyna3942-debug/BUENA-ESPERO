@@ -1,0 +1,83 @@
+name: Build Desktop Program (Windows & macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    name: Build Windows (.exe NSIS + Portable)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Python dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Python backend bundle (PyInstaller)
+        run: pyinstaller --clean --noconfirm packaging/estudio_ia_backend.spec
+
+      - name: Build Electron Windows installer & portable exe
+        working-directory: desktop
+        run: |
+          npm install
+          npm run build:win
+
+      - name: Upload Windows desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: estudio-ia-windows
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.blockmap
+
+  build-macos:
+    name: Build macOS (.dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Python dependencies & PyInstaller
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Python backend bundle (PyInstaller)
+        run: pyinstaller --clean --noconfirm packaging/estudio_ia_backend.spec
+
+      - name: Build Electron macOS dmg
+        working-directory: desktop
+        run: |
+          npm install
+          npm run build:mac
+
+      - name: Upload macOS desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: estudio-ia-macos
+          path: |
+            desktop/dist/*.dmg

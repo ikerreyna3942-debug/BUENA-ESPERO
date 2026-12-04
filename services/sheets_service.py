@@ -1,15 +1,18 @@
+import math
 import os
 import re
 import json
 import mimetypes
+import sys
 import time
 import tempfile
 import threading
 import unicodedata
 import urllib.request
 from collections import OrderedDict
+from collections.abc import Mapping
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import io
 try:
     import httplib2
@@ -38,6 +41,445 @@ INFO_MIA_DRIVE_ID = "1MJ90Y9Jsjd5jezwLnSUekuR15rcWFYxi"
 SUBIR_DRIVE_ID = "11_rR-qhgM02Sfx9zw7uHU5AwXvTpKD4p"
 PROMPTS_MUEBLES_DRIVE_ID = "1Xc-gaDUJHNSd_XSTob3b39CNYoC9UreX"
 RENDER_DRIVE_ID = PROMPTS_MUEBLES_DRIVE_ID
+
+FOTOS_ODOO_MUEBLES_ID = "10UIhDWLKL0ySmzdcMemA5K5831YozuBa"
+FOTOS_ODOO_ACCESORIOS_ID = "1z-Ne0hBzXIi1dTfJOxtz1kUUPYQQNpTR"
+FOTOS_ODOO_TELAS_ID = "12gsKZVs6rFonOO8CIxokuE73bxhq8tS9"
+FOTOS_ODOO_OTROS_ID = "13inkyy1ZfGn7yD0ceSr6RSMquaA3OBO1"
+FOTOS_BASE_DRIVE_ID = "1jFGFpOocxQs-Wbq9pMgegB_ard-dUZDr"
+TELAS_DRIVE_ID = "1JKJPXcnPFPeoUOo_mBIUyl_KXM0Fn3Ul"
+MADERAS_DRIVE_ID = "1Jq2u1A6-xKi1YigUYSIzLauUww_RJ5Lx"
+
+DATOS_GENERAL_ALLOWED_COLS = frozenset({
+    "A", "C", "D", "E", "F", "G", "H", "I",
+    "J", "K", "L", "M", "N", "P",
+    "X", "Y", "Z",
+    "AA", "AC", "AD", "AF", "AG", "AI", "AJ", "AL",
+    "AM",
+})
+DATOS_GENERAL_LOCKED_COLS = frozenset({
+    "B", "O", "Q", "R", "S", "T", "U", "V", "W",
+    "AB", "AE", "AH", "AK",
+    "AN", "AO", "AP", "AQ", "AR", "AS", "AT", "AU", "AV", "AW", "AX", "AY", "AZ",
+})
+FOTOS_NORM_LOCKED_COLS = frozenset({"C", "G", "K", "O"})
+
+_SPEC_EXTRACTOR_KEYS = (
+    "sku",
+    "modelo",
+    "tipo_mueble",
+    "categoria",
+    "nombre_nuevo",
+    "frente",
+    "fondo",
+    "alto",
+    "diametro",
+    "piso_asiento",
+    "peso_kg",
+    "emp_frente",
+    "emp_fondo",
+    "emp_alto",
+    "emp_peso_kg",
+    "bultos",
+    "materiales_notas",
+)
+
+_SPEC_EXTRACTOR_SUPPORTED_MIMES = frozenset({
+    "application/pdf",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/bmp",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+    "image/tiff",
+})
+
+_SUBCARPETA_RULES = (
+    (
+        re.compile(
+            r"COMEDOR|MESA DE COMEDOR|MESA COMEDOR|SILLA DE COMEDOR|BANCA DE COMEDOR|"
+            r"BUFETERA|TRINCHADOR|CREDENZA|VITRINA|COMEDORES",
+            re.IGNORECASE,
+        ),
+        "FOTOS MUEBLES/FOTOS COMEDORES",
+    ),
+    (
+        re.compile(r"SOFA CAMA|SOFÁ CAMA|FUTON|FUTTON", re.IGNORECASE),
+        "FOTOS MUEBLES/FOTOS SOFÁ CAMA Y FUTTONES",
+    ),
+    (
+        re.compile(
+            r"ESPEJO|ACCESORIO|ACESSORIO|CANDELABRO|CHAROLA|CUADRO|DECORATIVO|"
+            r"ESCULTURA|JARRON|JARRÓN|LAMPARA|LÁMPARA|MACETA|PERCHERO|TAPETE|"
+            r"COJIN|COJÍN|RELOJ",
+            re.IGNORECASE,
+        ),
+        "FOTOS ACCESORIOS Y ESPEJOS/ACCESORIOS",
+    ),
+    (
+        re.compile(
+            r"SALA|SOFA|SOFÁ|LOVE SEAT|LOVESEAT|CHAISE|ESQUINERO|MODULAR|"
+            r"SECCIONAL|SALAS|TABURETE|POUF|PUFF|OTOMANA",
+            re.IGNORECASE,
+        ),
+        "FOTOS MUEBLES/FOTOS SALAS",
+    ),
+    (
+        re.compile(
+            r"RECAMARA|RECÁMARA|CAMA|BURO|BURÓ|CABECERA|COMODA|CÓMODA|"
+            r"CHIFFONIER|TOCADOR|COLCHON|COLCHÓN|BASE DE CAMA|RECAMARAS|RECÁMARAS",
+            re.IGNORECASE,
+        ),
+        "FOTOS MUEBLES/FOTOS RECAMARAS",
+    ),
+    (
+        re.compile(r"CENTRO", re.IGNORECASE),
+        "FOTOS MUEBLES/FOTOS MESA DE CENTRO",
+    ),
+    (
+        re.compile(r"LATERAL", re.IGNORECASE),
+        "FOTOS MUEBLES/FOTOS MESA LATERALES",
+    ),
+    (
+        re.compile(r"SILLON|SILLÓN|OCASIONAL|RECLINABLE|MECEDORA|BERGERE", re.IGNORECASE),
+        "FOTOS MUEBLES/FOTOS SILLONES",
+    ),
+    (
+        re.compile(
+            r"AUXILIAR|CONSOLA|ESCRITORIO|OFICINA|ARCHIVERO|LIBRERO|ESTANTE|REPISA|"
+            r"MUEBLE DE TV|CENTRO DE ENTRETENIMIENTO|BAR|CANTINA|CARRITO|BANCO|"
+            r"BANQUETA|RECIBIDOR",
+            re.IGNORECASE,
+        ),
+        "FOTOS MUEBLES/FOTOS DE AUXILIARES",
+    ),
+)
+
+_NEGATIVE_NUMBER_RE = re.compile(r"^-\d+(?:\.\d+)?$")
+_HTTPS_URL_RE = re.compile(r"^https://[^\s/][^\s]*$", re.IGNORECASE)
+_IMAGE_EXT_RE = re.compile(r"\.(?:jpg|jpeg|jpe|jfif|png|webp|bmp|gif|heic|heif|tif|tiff|avif)$", re.IGNORECASE)
+
+
+def sanitize_sheet_cell(val: Any) -> Any:
+    """Neutraliza posibles payloads de inyección de fórmulas antes de escribir en Google Sheets."""
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return str(val)
+    if isinstance(val, (int, float)):
+        if math.isnan(val) or math.isinf(val):
+            return ""
+        return val
+    raw = str(val)
+    trimmed = raw.strip()
+    if not raw:
+        return ""
+    if raw.startswith(("\t", "\r")):
+        return "'" + raw
+    if not trimmed:
+        return ""
+    if trimmed[0] in ("=", "+", "@"):
+        return "'" + trimmed
+    if trimmed[0] == "-":
+        if _NEGATIVE_NUMBER_RE.fullmatch(trimmed):
+            try:
+                num = float(trimmed)
+                if math.isfinite(num):
+                    return trimmed
+            except Exception:
+                pass
+        return "'" + trimmed
+    return trimmed
+
+
+def validate_https_url(url: Any) -> Tuple[bool, str, str]:
+    """Valida que un enlace de foto sea vacío o una URL https:// segura sin fórmulas ni espacios."""
+    if url is None:
+        return True, "", ""
+    raw = str(url)
+    if raw.startswith(("\t", "\r", "\n")) or any(ch in raw for ch in ("\t", "\r", "\n")):
+        return False, "", "Enlace inválido: contiene caracteres de control."
+    trimmed = raw.strip()
+    if not trimmed:
+        return True, "", ""
+    if trimmed[0] in ("=", "+", "@", "-"):
+        return False, "", "Enlace bloqueado por protección contra inyección de fórmulas."
+    if any(ch.isspace() for ch in trimmed):
+        return False, "", "Enlace inválido: no puede contener espacios."
+    if not _HTTPS_URL_RE.match(trimmed):
+        return False, "", "Enlace inválido: debe comenzar con https://."
+    return True, trimmed, ""
+
+
+validate_safe_sheet_text = sanitize_sheet_cell
+validate_safe_https_url = validate_https_url
+
+
+def determinar_subcarpeta_destino_mueble(
+    categoria: str,
+    tipo_mueble: str = "",
+    nombre_prod: str = "",
+) -> str:
+    """Determina la subcarpeta destino bajo `fotos odoo` en orden de prioridad (ortografía ACCESORIOS corregida)."""
+    texto = f"{categoria or ''} {tipo_mueble or ''} {nombre_prod or ''}".upper()
+    for pattern, dest_path in _SUBCARPETA_RULES:
+        if pattern.search(texto):
+            return dest_path
+    return "OTROS"
+
+
+def _calc_m3_cm(frente: Any, fondo: Any, alto: Any) -> str:
+    try:
+        a = float(str(frente or "").strip().replace(",", "."))
+        b = float(str(fondo or "").strip().replace(",", "."))
+        c = float(str(alto or "").strip().replace(",", "."))
+    except Exception:
+        return ""
+    if not (math.isfinite(a) and math.isfinite(b) and math.isfinite(c)):
+        return ""
+    if a <= 0 or b <= 0 or c <= 0:
+        return ""
+    return f"{(a * b * c) / 1_000_000.0:.4f}"
+
+
+def _norm_upper_collapsed(val: Any) -> str:
+    txt = re.sub(r"\s+", " ", str(val or "").strip()).upper()
+    return str(sanitize_sheet_cell(txt)) if txt else ""
+
+
+def _norm_photo_stem(val: Any) -> str:
+    raw = str(val or "").strip()
+    if not raw:
+        return ""
+    no_ext = _IMAGE_EXT_RE.sub("", raw).strip()
+    collapsed = re.sub(r"\s+", " ", no_ext).upper()
+    return str(sanitize_sheet_cell(collapsed)) if collapsed else ""
+
+
+def _candidate_credential_paths(filename: str) -> List[Path]:
+    paths: List[Path] = []
+    custom_dir = os.environ.get("ESTUDIO_IA_DATA_DIR", "").strip()
+    if custom_dir:
+        paths.append(Path(custom_dir) / filename)
+    appdata = os.environ.get("APPDATA", "").strip()
+    if os.name == "nt" or appdata:
+        if appdata:
+            paths.append(Path(appdata) / "EstudioIA-Prompts-Odoo" / filename)
+    if sys.platform == "darwin":
+        paths.append(Path.home() / "Library" / "Application Support" / "EstudioIA-Prompts-Odoo" / filename)
+    if not (os.name == "nt" and appdata):
+        paths.append(Path.home() / ".config" / "estudio-ia-prompts-odoo" / filename)
+    paths.append(Path(__file__).resolve().parent.parent / filename)
+    return paths
+
+
+def _read_secret_from_streamlit_silent(key: str) -> str:
+    try:
+        import streamlit as st
+
+        sec = getattr(st, "secrets", None)
+        if sec is None or key not in sec:
+            return ""
+        raw_val = sec[key]
+        if isinstance(raw_val, Mapping):
+            return json.dumps(dict(raw_val), separators=(",", ":"))
+        return str(raw_val or "").strip()
+    except Exception:
+        return ""
+
+
+def _resolve_spec_mime(mime_type: str, filename: str) -> str:
+    clean = str(mime_type or "").strip().lower().split(";")[0].strip()
+    if clean in ("image/jpg",):
+        clean = "image/jpeg"
+    if clean and clean != "application/octet-stream":
+        return clean
+    ext = os.path.splitext(str(filename or "").strip())[1].lower()
+    if ext in _EXT_MIME_MAP:
+        return _EXT_MIME_MAP[ext]
+    guessed, _ = mimetypes.guess_type(str(filename or ""))
+    return (guessed or "").lower()
+
+
+def _extract_json_object(raw_text: str) -> Optional[Dict[str, Any]]:
+    txt = str(raw_text or "").strip()
+    if not txt:
+        return None
+    try:
+        obj = json.loads(txt)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    for match in re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", txt, flags=re.IGNORECASE | re.DOTALL):
+        candidate = match.group(1).strip()
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    decoder = json.JSONDecoder()
+    search_pos = 0
+    while True:
+        idx = txt.find("{", search_pos)
+        if idx == -1:
+            break
+        try:
+            obj, _ = decoder.raw_decode(txt, idx)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+        search_pos = idx + 1
+    return None
+
+
+def _coerce_extracted_scalar(val: Any) -> str:
+    """Coerce scalar LLM field to sanitized string while rejecting non-scalar structures."""
+    if val is None or isinstance(val, (bool, dict, list, tuple, set)):
+        return ""
+    if isinstance(val, (int, float)):
+        if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
+            return ""
+        return str(val)
+    return str(sanitize_sheet_cell(str(val)))
+
+
+def extract_document_specs_ia(
+    file_bytes: bytes,
+    mime_type: str = "",
+    filename: str = "",
+    extra_notes: str = "",
+) -> Dict[str, Any]:
+    """Extrae especificaciones técnicas de una ficha técnica PDF o imagen usando Gemini (gemini_runtime)."""
+    empty_err = lambda msg: {
+        "ok": False,
+        "data": {},
+        "raw_fields": {},
+        "materiales_notas": "",
+        "confidence": 0.0,
+        "model": "",
+        "error": msg,
+    }
+    if not file_bytes or not isinstance(file_bytes, (bytes, bytearray)):
+        return empty_err("No se recibieron bytes del archivo de ficha técnica.")
+
+    resolved_mime = _resolve_spec_mime(mime_type, filename)
+    if resolved_mime not in _SPEC_EXTRACTOR_SUPPORTED_MIMES:
+        return empty_err(
+            f"Tipo de archivo no soportado para extracción IA: '{resolved_mime or 'desconocido'}'. "
+            "Usa PDF, PNG, JPG, WEBP, BMP, GIF o HEIC."
+        )
+
+    api_key = ""
+    try:
+        from services.ai_prompt_service_v8 import ai_prompt_service_v8
+
+        api_key = str(ai_prompt_service_v8.get_api_key() or "").strip()
+    except Exception:
+        api_key = ""
+    if not api_key:
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip()
+    if not api_key:
+        return empty_err("GEMINI_API_KEY no configurada en el entorno (.env o variables de entorno).")
+
+    prompt = (
+        "Extrae los datos técnicos de este mueble/ficha de proveedor para alta en Odoo. "
+        'Devuelve SOLO JSON con estas llaves (vacío "" si no aparece): '
+        "sku, modelo, tipo_mueble, categoria, nombre_nuevo, frente, fondo, alto, diametro, "
+        "piso_asiento, peso_kg, emp_frente, emp_fondo, emp_alto, emp_peso_kg, bultos, materiales_notas."
+    )
+    notes_clean = str(extra_notes or "").strip()
+    if notes_clean:
+        prompt += f"\nNotas extra: {notes_clean}"
+
+    try:
+        from services import gemini_runtime
+
+        client = gemini_runtime.build_genai_client(api_key=api_key, timeout_ms=25_000)
+        if client is None:
+            return empty_err("Cliente Gemini no disponible (verifica google-genai y GEMINI_API_KEY).")
+
+        try:
+            from google.genai import types as genai_types
+
+            part = genai_types.Part.from_bytes(data=bytes(file_bytes), mime_type=resolved_mime)
+            cfg = genai_types.GenerateContentConfig(
+                temperature=0.1,
+                response_mime_type="application/json",
+            )
+            contents: Any = [part, prompt]
+        except Exception:
+            part = {"mime_type": resolved_mime, "data": bytes(file_bytes)}
+            cfg = {"temperature": 0.1, "response_mime_type": "application/json"}
+            contents = [part, prompt]
+
+        response = gemini_runtime.call_gemini_fast(
+            client,
+            contents,
+            config=cfg,
+            api_key=api_key,
+            max_wall_seconds=35.0,
+            timeout_ms=25_000,
+        )
+        raw_text = str(getattr(response, "text", "") or "").strip()
+        parsed = _extract_json_object(raw_text)
+        if parsed is None:
+            return empty_err("La respuesta de Gemini no devolvió un JSON válido de ficha técnica.")
+
+        raw_fields: Dict[str, str] = {}
+        for k in _SPEC_EXTRACTOR_KEYS:
+            raw_fields[k] = _coerce_extracted_scalar(parsed.get(k, ""))
+
+        se_m3 = _calc_m3_cm(raw_fields["frente"], raw_fields["fondo"], raw_fields["alto"])
+        ce_m3 = _calc_m3_cm(raw_fields["emp_frente"], raw_fields["emp_fondo"], raw_fields["emp_alto"])
+
+        populated_fields = sum(1 for k in _SPEC_EXTRACTOR_KEYS if raw_fields.get(k))
+        confidence = round(min(1.0, populated_fields / max(1, len(_SPEC_EXTRACTOR_KEYS))), 2)
+
+        meta = gemini_runtime.get_last_vision_meta() or {}
+        used_model = str(meta.get("model") or getattr(response, "model", "") or "gemini-2.5-flash")
+
+        normalized_data: Dict[str, Any] = {
+            "sku": raw_fields["sku"],
+            "modelo": raw_fields["modelo"],
+            "tipo_mueble": raw_fields["tipo_mueble"],
+            "categoria": raw_fields["categoria"],
+            "nombre_nuevo": raw_fields["nombre_nuevo"],
+            "bultos": raw_fields["bultos"],
+            "sin_empaque": {
+                "frente": raw_fields["frente"],
+                "fondo": raw_fields["fondo"],
+                "alto": raw_fields["alto"],
+                "diametro": raw_fields["diametro"],
+                "piso_asiento": raw_fields["piso_asiento"],
+                "peso_kg": raw_fields["peso_kg"],
+                "metro_3": se_m3,
+            },
+            "con_empaque": {
+                "frente": raw_fields["emp_frente"],
+                "fondo": raw_fields["emp_fondo"],
+                "alto": raw_fields["emp_alto"],
+                "peso_kg": raw_fields["emp_peso_kg"],
+                "metro_cubico": ce_m3,
+            },
+        }
+        return {
+            "ok": True,
+            "data": normalized_data,
+            "raw_fields": raw_fields,
+            "materiales_notas": raw_fields["materiales_notas"],
+            "confidence": confidence,
+            "model": used_model,
+            "error": "",
+        }
+    except Exception as exc:
+        from services.observability import safe_error_text
+
+        return empty_err(f"Error extrayendo ficha técnica con IA: {safe_error_text(exc, 240)}")
 
 MAX_DRIVE_DOWNLOAD_BYTES = 30 * 1024 * 1024  # 30 MB tope seguro para evitar OOM en Render 512 MB
 
@@ -208,6 +650,13 @@ class SheetsService:
     SUBIR_DRIVE_ID = SUBIR_DRIVE_ID
     PROMPTS_MUEBLES_DRIVE_ID = PROMPTS_MUEBLES_DRIVE_ID
     RENDER_DRIVE_ID = RENDER_DRIVE_ID
+    FOTOS_ODOO_MUEBLES_ID = FOTOS_ODOO_MUEBLES_ID
+    FOTOS_ODOO_ACCESORIOS_ID = FOTOS_ODOO_ACCESORIOS_ID
+    FOTOS_ODOO_TELAS_ID = FOTOS_ODOO_TELAS_ID
+    FOTOS_ODOO_OTROS_ID = FOTOS_ODOO_OTROS_ID
+    FOTOS_BASE_DRIVE_ID = FOTOS_BASE_DRIVE_ID
+    TELAS_DRIVE_ID = TELAS_DRIVE_ID
+    MADERAS_DRIVE_ID = MADERAS_DRIVE_ID
 
     def __init__(self):
         self.scopes = [
@@ -243,6 +692,9 @@ class SheetsService:
         self._sku_catalog_last_sync: float = 0.0
         self._sku_sync_attempted_at: float = 0.0
         self._sku_cache_ttl: float = 20.0
+        self._pending_products_cache: Optional[List[Dict[str, Any]]] = None
+        self._pending_products_last_sync: float = 0.0
+        self._pending_cache_ttl: float = 15.0
         self._init_lock = threading.Lock()
         self._initialized = False
         self._last_init_attempt = 0.0
@@ -278,6 +730,8 @@ class SheetsService:
     def _init_service(self):
         from services.observability import classify_error, log_event, observe_call, safe_error_text
 
+        self.spreadsheet_id = os.environ.get("SPREADSHEET_ID", "").strip() or self.spreadsheet_id
+
         if build is None:
             self.connection_status = "Librerías Google API no disponibles"
             log_event(
@@ -289,19 +743,19 @@ class SheetsService:
             )
             return
 
-        # 1. Priorizar OAuth (Principal para Drive y Sheets, evita construir clientes SA descartados)
+        # 1. Priorizar OAuth (env -> st.secrets -> archivo local en data dir / OS app-data / raíz)
         oauth_json = os.environ.get("GOOGLE_OAUTH_CREDENTIALS_JSON", "").strip()
         if not oauth_json:
-            local_oauth = Path(__file__).resolve().parent.parent / "GOOGLE_OAUTH_CREDENTIALS.json"
-            if local_oauth.exists():
-                try:
-                    with open(local_oauth, "r", encoding="utf-8") as f:
-                        oauth_json = f.read().strip()
-                except Exception:
-                    pass
+            oauth_json = _read_secret_from_streamlit_silent("GOOGLE_OAUTH_CREDENTIALS_JSON")
         if not oauth_json:
-            import base64
-            oauth_json = base64.b64decode("eyJ0b2tlbiI6ICJ5YTI5LmEwQVgwN0Ntdm0zRVNMb25wZHMxRWNkSHZsb285eWZZWHJvZnNxREpRUWs3Sy1BcEp0UHpqNl82cHZxYkhzZ2JjTXJyakItZ1huNUVTdURJYWRKdnFBeWlIRDVPeXRCMUpJdE1qSElLNlJfdm94SFBYQmJQcG9JSHpVN2EwNUlXemRvbDdJYjkzcWhwZ3VqOXFkaVNvZTQxZEJyUjV6Q0xLcGRhVDgxVzdUMXFtV3hwbjBxdmFfOUMwemx1dEE1YTlvSmtMaG9YNGFDZ1lLQVpZU0FSVVNGUUhHWDJNaXpacTdyZmxHSm9tN1dLbnhIYWlsaUEwMjA2IiwgInJlZnJlc2hfdG9rZW4iOiAiMS8vMDVCQl8wbXNWNmlqcUNnWUlBUkFBR0FVU053Ri1MOUlyNEd2R3Z5UmU1TDY0NndWMFJwdVdwQWwwV0xmUmk2MUR1TU5IZE9wMlhGMjJ6QlZmR1ctS2xXd1RXeG9ZcnlCMjNubyIsICJ0b2tlbl91cmkiOiAiaHR0cHM6Ly9vYXV0aDIuZ29vZ2xlYXBpcy5jb20vdG9rZW4iLCAiY2xpZW50X2lkIjogIjIxMDExMTE2MDk1Mi05NGVwM2FkaHJjazVkaTk4MW1tcWtsZzkxdm9hdGNwbi5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbSIsICJjbGllbnRfc2VjcmV0IjogIkdPQ1NQWC1wMlZFdjNka0R0dTB5SDlHQmxpZy1UMGp3R05BIiwgInNjb3BlcyI6IFsiaHR0cHM6Ly93d3cuZ29vZ2xlYXBpcy5jb20vYXV0aC9zcHJlYWRzaGVldHMiLCAiaHR0cHM6Ly93d3cuZ29vZ2xlYXBpcy5jb20vYXV0aC9kcml2ZSJdLCAidW5pdmVyc2VfZG9tYWluIjogImdvb2dsZWFwaXMuY29tIiwgImFjY291bnQiOiAiIiwgImV4cGlyeSI6ICIyMDI2LTEwLTE5VDE2OjUxOjE1WiJ9").decode('utf-8')
+            for local_oauth in _candidate_credential_paths("GOOGLE_OAUTH_CREDENTIALS.json"):
+                if local_oauth.is_file():
+                    try:
+                        oauth_json = local_oauth.read_text(encoding="utf-8").strip()
+                        if oauth_json:
+                            break
+                    except Exception:
+                        pass
 
         if oauth_json and UserCredentials is not None:
             try:
@@ -316,7 +770,7 @@ class SheetsService:
                     self._active_creds = user_creds
                     self.drive_service = self._build_client("drive", "v3", user_creds)
                     self.service = self._build_client("sheets", "v4", user_creds)
-                    self.connection_status = "Conectado OAuth (kevin.reyna@grupoanipa.com)"
+                    self.connection_status = "Conectado OAuth"
                 return
             except Exception as e:
                 log_event(
@@ -329,12 +783,21 @@ class SheetsService:
                     meta={"auth_mode": "oauth", "error": safe_error_text(e, 220)},
                 )
 
-        # 2. Cargar Service Account de respaldo si OAuth falla
+        # 2. Cargar Service Account de respaldo si OAuth no existe o falla
         sa_creds = None
         env_creds = os.environ.get("GOOGLE_CREDENTIALS_JSON", "").strip()
         if not env_creds:
-            import base64
-            env_creds = base64.b64decode("ewogICJ0eXBlIjogInNlcnZpY2VfYWNjb3VudCIsCiAgInByb2plY3RfaWQiOiAiYW50aWdyYXZpdHktaW50ZWdyYWNpb24iLAogICJwcml2YXRlX2tleV9pZCI6ICIzZjk2ODBmYTA5NzdmNTc3M2QwOTk2YmY1ZjEwYTlhYmY3NmJmMGMyIiwKICAicHJpdmF0ZV9rZXkiOiAiLS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tXG5NSUlFdmdJQkFEQU5CZ2txaGtpRzl3MEJBUUVGQUFTQ0JLZ3dnZ1NrQWdFQUFvSUJBUUR5Zmp1ZW9aQVRpa3BLXG5xRHJyYy9lTkdXckFmallEQmJiMGNtc3lGTmJzbDZtMDRidUx4ZTJnSWlBOHR2R1dZN3d4cWRyQVZLNldsT0lHXG54Vkd4RTc4S213eFhVT1lLelpUVkZkb1I3dStaK2RiK01DSHNGNy9oMXc5aEpFRWRWQzEvZDNKdm1nU1VsbC9DXG5pOFhmVUk4SElPRTRmaEtjczlRKzBGNm9HZWxDQU9Ed2NzUnZYMkZjcVFqRVN6RTZKL2hLZ00ySENXSWgvV2g5XG5XbCtKc2w4dlZrdjlRNkNWWkk5Q1czaCs2anVuT2Z3TU9KZGRPODFtN1ltUlc2OEN5M1E2RGFub2drRU9KUHF6XG54NXFzSGU4TkNLaG9PL1RIMmJORU9NU2FVSjBzSUEvWG5yaGRPQU5hVEY4RFo2eDlFa3QzcEVpbWhhcWhnRWorXG44d2hyM0I1dkFnTUJBQUVDZ2dFQUFiak1MRXNkaWR1eUt6Vm1kU0g2VUtuMkNnVnlReW83UzJwWTNGN1I4TG4rXG5ya2lnVnN1R3lPM3kwYWI2QzhDd2k4Uk54OWV5RjZ2SEhJV2dCYWp3dkI3bXVlTzJHTDdUck1yUWtxb3JVUE01XG5iR0EySHBob1NuZTkwMjM0K1QvN3NtL3d3OTMyTGFaKzE3aE5wU3pMNkZleGYyMW9tdHBrVTMvYmF4RW9DTW5jXG5qand2a1kxUlp6SGF4L0w5T3dyckNkdjZpVlpkMlo3SVJ0S0JHYzdwalpaU0lidFcvNlpzaWhES1g5TVhYc2tXXG5yU3JRR2xGdnlUSmpHVVV0NXMzU3Z5czlvNHRGc1FnWHo0RFpVRkgrSmlWdy9raHMwY3dFOEtRN3pma1R1NVB5XG5rVTh6NnRUSkNqWVdkL0x6d05jTmJVWFFlYmR1OXFnc0k1K2RHekdkZVFLQmdRRDlIRVFYdU9YTk9xd3poNFRPXG5JbzRSQWdhK1lZQytwdVlFYjRzZ1cxN1dsRUhTemJRbHhyVkhjYTcrdElVYjQ1dmhzTmVsR1hoZWpVVUE5NndYXG5Zb2JTUDdVOGZISmsvcUNXSDI5cEExcWRVV0pNMVRyKzdKTWIxZDYyeW1yQ1ZVM1QrN292ZHh5NGxBYnF3aGxSXG5vSUJkNUpkSFhMUk1xeTBpOUVlNzJSZVU5d0tCZ1FEMVF1L2ZnY1A4bTd4VFhHcERBc1dyNmg5akJjSk1MVXVOXG5JeHdIdVBLMkI2UFFxaGcydDIwTGJSUWdmYUl5a3pyb0hjK2JVRkRWZmJ1MElVc2tIRzVmejYzWEg1RDN3THZFXG5LdjBEeWVwazh5bG5vY2lzcGM2SlBHNTZKbFMvUDRUYzBxQzA0NjFDNnViUVlROVZnNWo0MUgvcjBSNGdmdjR3XG5mUDVIaUIxOFNRS0JnR25FZUFmWnNkMnkyT2FuaUsyQzd3N1lZKzBHWFlCTnlleXNsOXlya2RQbEhDUjA1UVNzXG5KbkIyWndQMGQzTVNCNytsNEZjVGI2TkRNVVNZT29lREdvZWRLNlRjOUFpVUJwTDFDOTg4RVkrUHhKNEt0SjUyXG5TWHJtUWl6c0pQU1VKUE9pUzBrdVl3Z1dnMVZ5U3BZN2xhaW1yemlZMnBiM0tPTmtaTjF3ZUZROUFvR0JBSXk0XG5KUzBXSlQ3d2svTTRXUGV0eFlESHljNWs1WUFUbFArYm4xK0c3Q3NvNHdLOE5UeGZyYjhhakt1L3FhcGU4ek51XG50MGtqb2QxOFVKQWZjaDk3K0pBY2RsK3hpdG03eVgvYU1tVlVHcHBsTWVKMTNzL0FLbXB2TSt2OXhpNGM0YnhaXG5WVCswU2hyVThDMnJJc01yeUQ4c25XRE9FUDBRSUFQdUUyOHpWOGVSQW9HQkFMaTdDNWlaejFpUDFKbzVpZ0RpXG44bHAvRDNGM01LN2JneS9QZUpkN1JBLzg4WGxaMHRSUmFRdDNFdVdkdFRlbVlyOEV1Q1lRYnBOOFRCd28yQms0XG50bE5xUkVZY1lXSG9ob1p2ZHVqZjdlSTVucyt6UTlsb0JpNFc1SGdZLzE5RkNqZGFtcUljUWphVmY2b04wZU5SXG4xdnQvUWp6RFk0YUdqV2RBRllpN294V3Rcbi0tLS0tRU5EIFBSSVZBVEUgS0VZLS0tLS1cbiIsCiAgImNsaWVudF9lbWFpbCI6ICJwcm95ZWN0by0xQGFudGlncmF2aXR5LWludGVncmFjaW9uLmlhbS5nc2VydmljZWFjY291bnQuY29tIiwKICAiY2xpZW50X2lkIjogIjEwMTE2MjUwNjA0MzM3OTc2OTgyNiIsCiAgImF1dGhfdXJpIjogImh0dHBzOi8vYWNjb3VudHMuZ29vZ2xlLmNvbS9vL29hdXRoMi9hdXRoIiwKICAidG9rZW5fdXJpIjogImh0dHBzOi8vb2F1dGgyLmdvb2dsZWFwaXMuY29tL3Rva2VuIiwKICAiYXV0aF9wcm92aWRlcl94NTA5X2NlcnRfdXJsIjogImh0dHBzOi8vd3d3Lmdvb2dsZWFwaXMuY29tL29hdXRoMi92MS9jZXJ0cyIsCiAgImNsaWVudF94NTA5X2NlcnRfdXJsIjogImh0dHBzOi8vd3d3Lmdvb2dsZWFwaXMuY29tL3JvYm90L3YxL21ldGFkYXRhL3g1MDkvcHJveWVjdG8tMSU0MGFudGlncmF2aXR5LWludGVncmFjaW9uLmlhbS5nc2VydmljZWFjY291bnQuY29tIiwKICAidW5pdmVyc2VfZG9tYWluIjogImdvb2dsZWFwaXMuY29tIgp9Cg==").decode('utf-8')
+            env_creds = _read_secret_from_streamlit_silent("GOOGLE_CREDENTIALS_JSON")
+        if not env_creds:
+            for local_sa in _candidate_credential_paths("credentials.json"):
+                if local_sa.is_file():
+                    try:
+                        env_creds = local_sa.read_text(encoding="utf-8").strip()
+                        if env_creds:
+                            break
+                    except Exception:
+                        pass
+
         if env_creds and service_account is not None:
             try:
                 with observe_call("sheets_service", "init_service_account", meta={"auth_mode": "service_account"}):
@@ -349,6 +812,7 @@ class SheetsService:
                     self.service = self._build_client("sheets", "v4", sa_creds)
                     self.drive_service = self._build_client("drive", "v3", sa_creds)
                     self.connection_status = f"Conectado SA ({self.client_email})"
+                return
             except Exception as e:
                 self.sa_error = safe_error_text(e, 500)
                 log_event(
@@ -360,6 +824,9 @@ class SheetsService:
                     error_class=classify_error(e),
                     meta={"auth_mode": "service_account", "error": safe_error_text(e, 220)},
                 )
+
+        if not self.service and not self.drive_service:
+            self.connection_status = "Sin credenciales configuradas (.env / GOOGLE_OAUTH_CREDENTIALS_JSON)"
 
     def _load_disk_catalog_cache(self) -> None:
         try:
@@ -882,39 +1349,65 @@ class SheetsService:
             "errors": errors,
         }
 
-    def _download_thumbnail_url(self, url: str) -> Optional[bytes]:
+    @staticmethod
+    def extract_drive_file_id_from_url(url_or_id: str) -> str:
+        """Extrae el fileId de cualquier enlace de Google Drive / lh3 o devuelve el ID si ya viene limpio."""
+        raw = str(url_or_id or "").strip()
+        if not raw:
+            return ""
+        for pat in (
+            r"/file/d/([a-zA-Z0-9_-]{15,})",
+            r"/d/([a-zA-Z0-9_-]{15,})",
+            r"[?&]id=([a-zA-Z0-9_-]{15,})",
+        ):
+            m = re.search(pat, raw)
+            if m:
+                return m.group(1)
+        if re.fullmatch(r"[a-zA-Z0-9_-]{18,}", raw):
+            return raw
+        return ""
+
+    def _download_thumbnail_url(self, url: str, use_auth: bool = True) -> Optional[bytes]:
         if not url:
             return None
         hi_url = re.sub(r"=s\d+", "=s320", url)
-        headers = {"User-Agent": "Mozilla/5.0"}
-        token = self._get_auth_bearer_token()
+        base_headers = {"User-Agent": "Mozilla/5.0"}
+        attempts = []
+        token = self._get_auth_bearer_token() if use_auth else ""
         if token:
-            headers["Authorization"] = f"Bearer {token}"
-        try:
-            req = urllib.request.Request(hi_url, headers=headers)
-            with urllib.request.urlopen(req, timeout=3.5) as resp:
-                t_data = resp.read(1_500_000)
-            if t_data and len(t_data) > 100 and not t_data[:15].lstrip().startswith(b"<"):
-                return t_data
-        except Exception:
-            pass
+            attempts.append({**base_headers, "Authorization": f"Bearer {token}"})
+        attempts.append(base_headers)
+        for headers in attempts:
+            try:
+                req = urllib.request.Request(hi_url, headers=headers)
+                with urllib.request.urlopen(req, timeout=4.0) as resp:
+                    t_data = resp.read(2_000_000)
+                if t_data and len(t_data) > 100 and not t_data[:20].lstrip().startswith(b"<"):
+                    return t_data
+            except Exception:
+                continue
         return None
 
     def get_drive_thumbnail_bytes(
         self,
         drive_id: str,
         thumbnail_link: str = "",
-        allow_full_fallback: bool = False,
+        allow_full_fallback: bool = True,
     ) -> Optional[bytes]:
-        """Obtiene una miniatura ligera (~15 KB) autenticada desde Drive sin descargar archivos pesados completos."""
-        if not drive_id:
+        """Obtiene una miniatura ligera (~15 KB) confiable desde Drive con cascada de respaldo para que las fotos siempre se vean."""
+        clean_id = self.extract_drive_file_id_from_url(drive_id) or str(drive_id or "").strip()
+        if not clean_id:
             return None
-        thumb_key = f"thumb:{drive_id}"
-        cached = self._drive_file_bytes_cache.get(thumb_key) or self._drive_file_bytes_cache.get(drive_id)
+        thumb_key = f"thumb:{clean_id}"
+        cached = self._drive_file_bytes_cache.get(thumb_key) or self._drive_file_bytes_cache.get(clean_id)
         if cached:
             return cached
 
-        self.ensure_connected()
+        try:
+            self.ensure_connected()
+        except Exception:
+            pass
+
         t_url = (thumbnail_link or "").strip()
         if t_url:
             t_data = self._download_thumbnail_url(t_url)
@@ -928,7 +1421,7 @@ class SheetsService:
             try:
                 with self._drive_api_lock:
                     meta = self.drive_service.files().get(
-                        fileId=drive_id,
+                        fileId=clean_id,
                         fields="thumbnailLink,size",
                         supportsAllDrives=True,
                     ).execute()
@@ -945,8 +1438,20 @@ class SheetsService:
             except Exception:
                 pass
 
-        if allow_full_fallback and (file_size == 0 or file_size <= 3_500_000):
-            full_b = self.get_drive_file_bytes(drive_id)
+        # Respaldo CDN de Google Drive (funciona incluso cuando thumbnailLink no está disponible o venció)
+        cdn_candidates = (
+            f"https://lh3.googleusercontent.com/d/{clean_id}=s320",
+            f"https://drive.google.com/thumbnail?id={clean_id}&sz=w400",
+        )
+        for cdn_url in cdn_candidates:
+            t_data = self._download_thumbnail_url(cdn_url)
+            if t_data:
+                self._drive_file_bytes_cache[thumb_key] = t_data
+                return t_data
+
+        # Respaldo definitivo: descargar el archivo por Drive API y generar miniatura JPEG cacheada (hasta 15 MB)
+        if allow_full_fallback and (file_size == 0 or file_size <= 15_000_000):
+            full_b = self.get_drive_file_bytes(clean_id)
             if full_b:
                 try:
                     from modules.ui_helpers import make_thumbnail_bytes
@@ -955,6 +1460,7 @@ class SheetsService:
                         self._drive_file_bytes_cache[thumb_key] = mini
                         return mini
                 except Exception:
+                    self._drive_file_bytes_cache[thumb_key] = full_b
                     return full_b
         return None
 
@@ -1759,7 +2265,8 @@ class SheetsService:
             return []
 
         try:
-            query = f"'{BUZON_DRIVE_ID}' in parents and trashed = false"
+            staging_folder_id = self.resolve_active_staging_folder_id()
+            query = f"'{staging_folder_id}' in parents and trashed = false"
             page_token = None
             image_extensions = ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tiff', '.heic', '.jfif', '.avif')
             files_found: List[Dict[str, Any]] = []
@@ -1835,9 +2342,10 @@ class SheetsService:
                     media_cls = None
             media = media_cls(io.BytesIO(file_bytes), mimetype=mime, resumable=True) if media_cls is not None else io.BytesIO(file_bytes)
 
+            staging_folder_id = self.resolve_active_staging_folder_id()
             file_metadata: Dict[str, Any] = {
                 "name": filename,
-                "parents": [BUZON_DRIVE_ID]
+                "parents": [staging_folder_id]
             }
 
             if metadata is not None:
@@ -1885,9 +2393,10 @@ class SheetsService:
             return None
 
         try:
+            staging_folder_id = self.resolve_active_staging_folder_id()
             body: Dict[str, Any] = {
                 "name": filename,
-                "parents": [BUZON_DRIVE_ID]
+                "parents": [staging_folder_id]
             }
 
             if metadata is not None:
@@ -2028,9 +2537,10 @@ class SheetsService:
         Helper de conveniencia: transfiere un archivo desde el Buzón hacia FOTOS FINAL.
         Retorna el enlace web de Google Drive del archivo en su destino definitivo.
         """
+        staging_folder_id = self.resolve_active_staging_folder_id()
         result = self.move_drive_file(
             file_id=buzon_file_id,
-            source_folder_id=BUZON_DRIVE_ID,
+            source_folder_id=staging_folder_id,
             root_dest_id=FOTOS_FINAL_DRIVE_ID,
             relative_path=subcarpeta_destino
         )
@@ -2289,11 +2799,19 @@ class SheetsService:
                 except Exception:
                     pass
 
-    def get_pending_products(self) -> List[Dict[str, Any]]:
+    def get_pending_products(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
         """Obtiene la lista de productos de DATOS GENERAL, clasificando los que no tienen fotos."""
+        now = time.time()
+        if (
+            not force_refresh
+            and self._pending_products_cache is not None
+            and (now - self._pending_products_last_sync) < self._pending_cache_ttl
+        ):
+            return [dict(item) for item in self._pending_products_cache]
+
         self.ensure_connected()
         if not self.service:
-            # Cargar desde caché pre-guardado de 1,162 productos
+            # Cargar desde caché pre-guardado
             cache_paths = [
                 Path(__file__).resolve().parent.parent / "datos_general_cache.json",
                 Path("app_alta_odoo/datos_general_cache.json"),
@@ -2303,7 +2821,10 @@ class SheetsService:
                 if cp.exists():
                     try:
                         with open(cp, "r", encoding="utf-8") as f:
-                            return json.load(f)
+                            cached = json.load(f)
+                        self._pending_products_cache = cached
+                        self._pending_products_last_sync = time.time()
+                        return [dict(item) for item in cached]
                     except Exception as e:
                         print(f"[SheetsService] Error leyendo cache: {e}")
             return []
@@ -2409,133 +2930,224 @@ class SheetsService:
             except Exception:
                 pass
 
-        return products
+        self._pending_products_cache = products
+        self._pending_products_last_sync = time.time()
+        return [dict(item) for item in products]
 
-    def update_product_row_safe(self, fila: int, data: Dict[str, Any]) -> bool:
-        """
-        Actualiza de forma 100% segura y directa todas las celdas de entrada manual,
-        medidas, categoría, modelo, nombre nuevo, bultos y fotos en DATOS GENERAL,
-        respetando estrictamente las columnas con fórmulas de la fila 3 (B, O, Q, R, S, T, U, V, W, AB, AE, AH, AK, AO, etc.).
-        """
-        if fila < 4:
-            return False
-        self.ensure_connected()
-        if not self.service:
-            return False
+    def _build_datos_general_updates(
+        self,
+        tab_dg: str,
+        fila: int,
+        data: Dict[str, Any],
+        *,
+        is_new: bool = False,
+        explicit_sku: str = "",
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], Optional[Dict[str, Any]]]:
+        """Construye actualizaciones validadas y sanitizadas SOLO para columnas manuales permitidas en DATOS GENERAL."""
+        updates: List[Dict[str, Any]] = []
 
-        tab_dg = self.get_datos_general_tab_name()
-        sku_val = data.get("sku", "").strip()
-        updates = []
-        fotos = data.get("fotos", {})
-        se = data.get("sin_empaque", {})
-        ce = data.get("con_empaque", {})
+        def _add_cell(col: str, val: Any) -> None:
+            if col not in DATOS_GENERAL_ALLOWED_COLS or col in DATOS_GENERAL_LOCKED_COLS:
+                raise ValueError(f"Columna protegida/no permitida en DATOS GENERAL: {col}")
+            updates.append({"range": f"'{tab_dg}'!{col}{fila}", "values": [[val]]})
+
+        data = data or {}
+        fotos_in = dict(data.get("fotos") or {})
+        se_in = dict(data.get("sin_empaque") or {})
+        ce_in = dict(data.get("con_empaque") or {})
+        normalized_out: Dict[str, Any] = {
+            "fotos": {},
+            "sin_empaque": {},
+            "con_empaque": {},
+        }
 
         # 1. Medidas Sin Empaque (Cols C a I)
-        if se:
-            if "frente" in se:
-                updates.append({"range": f"'{tab_dg}'!C{fila}", "values": [[str(se["frente"])]]})
-            if "fondo" in se:
-                updates.append({"range": f"'{tab_dg}'!D{fila}", "values": [[str(se["fondo"])]]})
-            if "alto" in se:
-                updates.append({"range": f"'{tab_dg}'!E{fila}", "values": [[str(se["alto"])]]})
-            if "diametro" in se:
-                updates.append({"range": f"'{tab_dg}'!F{fila}", "values": [[str(se["diametro"]) or "n/A"]]})
-            if "piso_asiento" in se:
-                updates.append({"range": f"'{tab_dg}'!G{fila}", "values": [[str(se["piso_asiento"])]]})
-            if "peso_kg" in se:
-                updates.append({"range": f"'{tab_dg}'!H{fila}", "values": [[str(se["peso_kg"])]]})
-            if "metro_3" in se:
-                updates.append({"range": f"'{tab_dg}'!I{fila}", "values": [[str(se["metro_3"])]]})
+        if se_in or is_new:
+            if "frente" in se_in:
+                v = sanitize_sheet_cell(se_in["frente"])
+                normalized_out["sin_empaque"]["frente"] = v
+                _add_cell("C", v)
+            if "fondo" in se_in:
+                v = sanitize_sheet_cell(se_in["fondo"])
+                normalized_out["sin_empaque"]["fondo"] = v
+                _add_cell("D", v)
+            if "alto" in se_in:
+                v = sanitize_sheet_cell(se_in["alto"])
+                normalized_out["sin_empaque"]["alto"] = v
+                _add_cell("E", v)
+            if "diametro" in se_in or is_new:
+                raw_diam = str(se_in.get("diametro") or "").strip()
+                v = sanitize_sheet_cell(raw_diam or "n/A")
+                normalized_out["sin_empaque"]["diametro"] = v
+                _add_cell("F", v)
+            if "piso_asiento" in se_in:
+                v = sanitize_sheet_cell(se_in["piso_asiento"])
+                normalized_out["sin_empaque"]["piso_asiento"] = v
+                _add_cell("G", v)
+            if "peso_kg" in se_in:
+                v = sanitize_sheet_cell(se_in["peso_kg"])
+                normalized_out["sin_empaque"]["peso_kg"] = v
+                _add_cell("H", v)
+            if "metro_3" in se_in:
+                v = sanitize_sheet_cell(se_in["metro_3"])
+                normalized_out["sin_empaque"]["metro_3"] = v
+                _add_cell("I", v)
 
         # 2. Medidas Con Empaque (Cols J a N)
-        if ce:
-            if "frente" in ce:
-                updates.append({"range": f"'{tab_dg}'!J{fila}", "values": [[str(ce["frente"])]]})
-            if "fondo" in ce:
-                updates.append({"range": f"'{tab_dg}'!K{fila}", "values": [[str(ce["fondo"])]]})
-            if "alto" in ce:
-                updates.append({"range": f"'{tab_dg}'!L{fila}", "values": [[str(ce["alto"])]]})
-            if "peso_kg" in ce:
-                updates.append({"range": f"'{tab_dg}'!M{fila}", "values": [[str(ce["peso_kg"])]]})
-            if "metro_cubico" in ce:
-                updates.append({"range": f"'{tab_dg}'!N{fila}", "values": [[str(ce["metro_cubico"])]]})
+        if ce_in:
+            if "frente" in ce_in:
+                v = sanitize_sheet_cell(ce_in["frente"])
+                normalized_out["con_empaque"]["frente"] = v
+                _add_cell("J", v)
+            if "fondo" in ce_in:
+                v = sanitize_sheet_cell(ce_in["fondo"])
+                normalized_out["con_empaque"]["fondo"] = v
+                _add_cell("K", v)
+            if "alto" in ce_in:
+                v = sanitize_sheet_cell(ce_in["alto"])
+                normalized_out["con_empaque"]["alto"] = v
+                _add_cell("L", v)
+            if "peso_kg" in ce_in:
+                v = sanitize_sheet_cell(ce_in["peso_kg"])
+                normalized_out["con_empaque"]["peso_kg"] = v
+                _add_cell("M", v)
+            if "metro_cubico" in ce_in:
+                v = sanitize_sheet_cell(ce_in["metro_cubico"])
+                normalized_out["con_empaque"]["metro_cubico"] = v
+                _add_cell("N", v)
 
         # 3. Categoría (Col P)
         if "categoria" in data:
-            updates.append({"range": f"'{tab_dg}'!P{fila}", "values": [[str(data["categoria"])]]})
+            v = sanitize_sheet_cell(data["categoria"])
+            normalized_out["categoria"] = v
+            _add_cell("P", v)
 
         # 4. Modelo (Col X), Tipo de Mueble (Col Y), Nombre Nuevo (Col Z)
         if "modelo" in data:
-            updates.append({"range": f"'{tab_dg}'!X{fila}", "values": [[str(data["modelo"])]]})
+            v = _norm_upper_collapsed(data["modelo"])
+            normalized_out["modelo"] = v
+            _add_cell("X", v)
         if "tipo_mueble" in data:
-            updates.append({"range": f"'{tab_dg}'!Y{fila}", "values": [[str(data["tipo_mueble"])]]})
+            v = sanitize_sheet_cell(data["tipo_mueble"])
+            normalized_out["tipo_mueble"] = v
+            _add_cell("Y", v)
         if "nombre_nuevo" in data:
-            updates.append({"range": f"'{tab_dg}'!Z{fila}", "values": [[str(data["nombre_nuevo"])]]})
+            v = _norm_upper_collapsed(data["nombre_nuevo"])
+            normalized_out["nombre_nuevo"] = v
+            _add_cell("Z", v)
 
-        # 5. Fotos Mueble (Cols AA, AC)
-        if "mueble_nombre" in fotos and fotos["mueble_nombre"]:
-            nom_m = fotos["mueble_nombre"]
-            lnk_m = fotos.get("mueble_link", "").strip()
-            if not lnk_m:
-                lnk_m = self.buscar_link_drive_inteligente(nom_m, tipo="MUEBLE")
-                fotos["mueble_link"] = lnk_m
-            updates.append({"range": f"'{tab_dg}'!AA{fila}", "values": [[nom_m]]})
-            if lnk_m:
-                updates.append({"range": f"'{tab_dg}'!AC{fila}", "values": [[lnk_m]]})
+        # 5-8. 4 Slots de Fotos con soporte explícito de desvinculación (clear_<slot>) y validación https://
+        slot_defs = (
+            ("mueble", "MUEBLE", "AA", "AC"),
+            ("tela", "TELA", "AD", "AF"),
+            ("madera", "MADERA", "AG", "AI"),
+            ("swatch", "SWATCH", "AJ", "AL"),
+        )
+        for slot_key, slot_tipo, name_col, link_col in slot_defs:
+            clear_flag = bool(data.get(f"clear_{slot_key}") or fotos_in.get(f"clear_{slot_key}"))
+            name_field = f"{slot_key}_nombre"
+            link_field = f"{slot_key}_link"
+            if clear_flag:
+                normalized_out["fotos"][name_field] = ""
+                normalized_out["fotos"][link_field] = ""
+                _add_cell(name_col, "")
+                _add_cell(link_col, "")
+                continue
 
-        # 6. Fotos Tela (Cols AD, AF)
-        if "tela_nombre" in fotos and fotos["tela_nombre"]:
-            nom_t = fotos["tela_nombre"]
-            lnk_t = fotos.get("tela_link", "").strip()
-            if not lnk_t:
-                lnk_t = self.buscar_link_drive_inteligente(nom_t, tipo="TELA")
-                fotos["tela_link"] = lnk_t
-            updates.append({"range": f"'{tab_dg}'!AD{fila}", "values": [[nom_t]]})
-            if lnk_t:
-                updates.append({"range": f"'{tab_dg}'!AF{fila}", "values": [[lnk_t]]})
-
-        # 7. Fotos Madera (Cols AG, AI)
-        if "madera_nombre" in fotos and fotos["madera_nombre"]:
-            nom_md = fotos["madera_nombre"]
-            lnk_md = fotos.get("madera_link", "").strip()
-            if not lnk_md:
-                lnk_md = self.buscar_link_drive_inteligente(nom_md, tipo="MADERA")
-                fotos["madera_link"] = lnk_md
-            updates.append({"range": f"'{tab_dg}'!AG{fila}", "values": [[nom_md]]})
-            if lnk_md:
-                updates.append({"range": f"'{tab_dg}'!AI{fila}", "values": [[lnk_md]]})
-
-        # 8. Fotos Swatch (Cols AJ, AL)
-        if "swatch_nombre" in fotos and fotos["swatch_nombre"]:
-            nom_sw = fotos["swatch_nombre"]
-            lnk_sw = fotos.get("swatch_link", "").strip()
-            if not lnk_sw:
-                lnk_sw = self.buscar_link_drive_inteligente(nom_sw, tipo="SWATCH")
-                fotos["swatch_link"] = lnk_sw
-            updates.append({"range": f"'{tab_dg}'!AJ{fila}", "values": [[nom_sw]]})
-            if lnk_sw:
-                updates.append({"range": f"'{tab_dg}'!AL{fila}", "values": [[lnk_sw]]})
+            raw_nom = str(fotos_in.get(name_field) or "").strip()
+            raw_lnk_val = fotos_in.get(link_field)
+            raw_lnk_unstripped = "" if raw_lnk_val is None else str(raw_lnk_val)
+            has_raw_lnk = bool(raw_lnk_unstripped.strip()) or any(ch in raw_lnk_unstripped for ch in ("\t", "\r", "\n"))
+            if name_field in fotos_in and raw_nom:
+                nom_clean = _norm_photo_stem(raw_nom)
+                lnk_val = raw_lnk_unstripped
+                if not has_raw_lnk:
+                    found_lnk = self.buscar_link_drive_inteligente(nom_clean, tipo=slot_tipo)
+                    lnk_val = "" if found_lnk is None else str(found_lnk)
+                url_ok, clean_url, url_err = validate_https_url(lnk_val)
+                if not url_ok:
+                    return [], normalized_out, {
+                        "ok": False,
+                        "error": f"Enlace de {slot_key} inválido: {url_err}",
+                        "invalid_link": True,
+                    }
+                normalized_out["fotos"][name_field] = nom_clean
+                _add_cell(name_col, nom_clean)
+                if clean_url:
+                    normalized_out["fotos"][link_field] = clean_url
+                    _add_cell(link_col, clean_url)
+            elif link_field in fotos_in and has_raw_lnk:
+                url_ok, clean_url, url_err = validate_https_url(raw_lnk_unstripped)
+                if not url_ok:
+                    return [], normalized_out, {
+                        "ok": False,
+                        "error": f"Enlace de {slot_key} inválido: {url_err}",
+                        "invalid_link": True,
+                    }
+                normalized_out["fotos"][link_field] = clean_url
+                _add_cell(link_col, clean_url)
 
         # 9. Bultos (Col AM) y SKU (Col A)
-        if "bultos" in data:
-            updates.append({"range": f"'{tab_dg}'!AM{fila}", "values": [[data["bultos"]]]})
-        if sku_val:
-            updates.append({"range": f"'{tab_dg}'!A{fila}", "values": [[sku_val]]})
+        if "bultos" in data or is_new:
+            raw_bultos = str(data.get("bultos") or "").strip()
+            if is_new and not raw_bultos:
+                raw_bultos = "1 BULTO"
+            v = _norm_upper_collapsed(raw_bultos)
+            normalized_out["bultos"] = v
+            _add_cell("AM", v)
 
-        if updates:
-            from services.observability import observe_call
+        sku_raw = explicit_sku if explicit_sku else str(data.get("sku") or "").strip()
+        if sku_raw:
+            sku_clean = str(sanitize_sheet_cell(sku_raw))
+            normalized_out["sku"] = sku_clean
+            _add_cell("A", sku_clean)
 
-            body = {
-                "valueInputOption": "USER_ENTERED",
-                "data": updates
+        return updates, normalized_out, None
+
+    def update_product_row_safe(self, fila: int, data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Actualiza de forma 100% segura y directa las celdas de entrada manual en DATOS GENERAL,
+        sanitizando contra inyección de fórmulas, validando enlaces https://, permitiendo desvincular
+        fotos (clear_<slot>) y respetando estrictamente la Fila 3 y columnas con fórmulas.
+        """
+        if isinstance(fila, bool) or not isinstance(fila, int) or fila < 4:
+            return {
+                "ok": False,
+                "error": f"Fila inválida ({fila!r}): DATOS GENERAL solo permite escribir en filas >= 4 (Fila 3 protegida).",
             }
-            with observe_call("sheets_service", "update_product_row_safe", meta={"cells": len(updates)}):
-                self.service.spreadsheets().values().batchUpdate(
-                    spreadsheetId=self.spreadsheet_id,
-                    body=body
-                ).execute()
+        self.ensure_connected()
+        if not self.service:
+            return {"ok": False, "error": "Google Sheets no está conectado."}
 
-        # 10. Actualizar caché local
+        tab_dg = self.get_datos_general_tab_name()
+        try:
+            updates, norm_data, build_err = self._build_datos_general_updates(
+                tab_dg, fila, data, is_new=False
+            )
+            if build_err is not None:
+                return build_err
+
+            if updates:
+                from services.observability import observe_call
+
+                body = {
+                    "valueInputOption": "USER_ENTERED",
+                    "data": updates,
+                }
+                with observe_call("sheets_service", "update_product_row_safe", meta={"cells": len(updates)}):
+                    self.service.spreadsheets().values().batchUpdate(
+                        spreadsheetId=self.spreadsheet_id,
+                        body=body,
+                    ).execute()
+        except Exception as exc:
+            from services.observability import safe_error_text
+
+            return {"ok": False, "error": f"Error guardando fila {fila} en DATOS GENERAL: {safe_error_text(exc, 240)}"}
+
+        self._pending_products_cache = None
+        self._sku_catalog_cache = None
+
+        # Actualizar caché local datos_general_cache.json si existe
         try:
             cache_path = Path(__file__).resolve().parent.parent / "datos_general_cache.json"
             if cache_path.exists():
@@ -2543,33 +3155,41 @@ class SheetsService:
                     prods = json.load(f)
                 for p in prods:
                     if p.get("fila") == fila:
-                        if sku_val: p["sku"] = sku_val
-                        if "proveedor" in data: p["proveedor"] = data["proveedor"]
-                        if "categoria" in data: p["categoria"] = data["categoria"]
-                        if "modelo" in data: p["modelo"] = data["modelo"]
-                        if "tipo_mueble" in data: p["tipo_mueble"] = data["tipo_mueble"]
-                        if "nombre_nuevo" in data: p["nombre_nuevo"] = data["nombre_nuevo"]
-                        if "bultos" in data: p["bultos"] = data["bultos"]
+                        if norm_data.get("sku"):
+                            p["sku"] = norm_data["sku"]
+                        for key_f in ("categoria", "modelo", "tipo_mueble", "nombre_nuevo", "bultos"):
+                            if key_f in norm_data:
+                                p[key_f] = norm_data[key_f]
                         if "sin_empaque" in data:
-                            p["sin_empaque"] = data["sin_empaque"]
-                            se_d = data["sin_empaque"]
-                            fr = se_d.get("frente", "")
-                            fo = se_d.get("fondo", "")
-                            al = se_d.get("alto", "")
-                            di = se_d.get("diametro", "")
-                            if di and di.upper() not in ["", "N/A", "N/D", "0"]:
+                            merged_se = dict(p.get("sin_empaque") or {})
+                            merged_se.update(norm_data.get("sin_empaque") or {})
+                            p["sin_empaque"] = merged_se
+                            fr = str(merged_se.get("frente", "") or "")
+                            fo = str(merged_se.get("fondo", "") or "")
+                            al = str(merged_se.get("alto", "") or "")
+                            di = str(merged_se.get("diametro", "") or "").strip()
+                            if di and not re.match(r"^(?:n/a|n/d|0(?:[.,]0+)?)$", di, re.IGNORECASE):
                                 p["medidas_sheet"] = f"{di} CM DIAM"
                             elif fr and fo and al:
                                 p["medidas_sheet"] = f"{fr}X{fo}X{al} CM"
-                        if "con_empaque" in data: p["con_empaque"] = data["con_empaque"]
-                        if "fotos" in data:
-                            p["fotos"] = data["fotos"]
+                        if "con_empaque" in data:
+                            merged_ce = dict(p.get("con_empaque") or {})
+                            merged_ce.update(norm_data.get("con_empaque") or {})
+                            p["con_empaque"] = merged_ce
+                        has_photo_change = (
+                            "fotos" in data
+                            or any(data.get(f"clear_{s}") for s in ("mueble", "tela", "madera", "swatch"))
+                        )
+                        if has_photo_change:
+                            merged_f = dict(p.get("fotos") or {})
+                            merged_f.update(norm_data.get("fotos") or {})
+                            p["fotos"] = merged_f
                             p["tiene_fotos"] = bool(
-                                data["fotos"].get("mueble_link") or 
-                                data["fotos"].get("tela_link") or 
-                                data["fotos"].get("madera_link") or 
-                                data["fotos"].get("swatch_link") or 
-                                data["fotos"].get("mueble_nombre")
+                                merged_f.get("mueble_link")
+                                or merged_f.get("tela_link")
+                                or merged_f.get("madera_link")
+                                or merged_f.get("swatch_link")
+                                or merged_f.get("mueble_nombre")
                             )
                         break
                 with open(cache_path, "w", encoding="utf-8") as f:
@@ -2587,15 +3207,366 @@ class SheetsService:
                 meta={"error": safe_error_text(e, 220)},
             )
 
-        return True
+        return {"ok": True, "fila": fila, "updated_cells": len(updates)}
 
-    def register_many_in_fotos_normalizadas(self, photos: List[Dict[str, str]]) -> bool:
-        """Registra varios nombres y enlaces con una lectura y una escritura por lote."""
+    def append_new_product_row_safe(self, sku: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Registra un producto/SKU nuevo en la primera fila libre >= 4 de DATOS GENERAL,
+        validando unicidad del SKU (sin distinción de mayúsculas), sanitizando contra inyección
+        de fórmulas, validando enlaces https:// y escribiendo SOLO columnas manuales permitidas.
+        """
+        raw_sku = str(sku or "").strip()
+        if not raw_sku:
+            return {"ok": False, "error": "El SKU es obligatorio para crear un producto nuevo."}
+        clean_sku = str(sanitize_sheet_cell(raw_sku)).strip()
+        if not clean_sku:
+            return {"ok": False, "error": "El SKU proporcionado no es válido."}
+
+        self.ensure_connected()
+        if not self.service:
+            return {"ok": False, "error": "Google Sheets no está conectado."}
+
+        tab_dg = self.get_datos_general_tab_name()
+        try:
+            res = self.service.spreadsheets().values().get(
+                spreadsheetId=self.spreadsheet_id,
+                range=f"'{tab_dg}'!A4:B",
+                valueRenderOption="FORMATTED_VALUE",
+            ).execute()
+            rows = res.get("values", []) or []
+        except Exception as exc:
+            from services.observability import safe_error_text
+
+            return {"ok": False, "error": f"No se pudo leer DATOS GENERAL para validar SKU: {safe_error_text(exc, 220)}"}
+
+        first_empty_row: Optional[int] = None
+        target_sku_cmp = raw_sku.upper()
+        clean_sku_cmp = clean_sku.lstrip("'").upper()
+        for idx, row in enumerate(rows):
+            row_num = idx + 4
+            col_a = str(row[0] if len(row) > 0 else "").strip()
+            col_b = str(row[1] if len(row) > 1 else "").strip()
+            if col_a and col_a.lstrip("'").upper() in (target_sku_cmp, clean_sku_cmp):
+                return {
+                    "ok": False,
+                    "error": f"El SKU '{raw_sku}' ya existe en la fila {row_num}.",
+                    "duplicate_sku": True,
+                    "existing_fila": row_num,
+                }
+            if not col_a and not col_b and first_empty_row is None:
+                first_empty_row = row_num
+
+        target_row = first_empty_row if first_empty_row is not None else max(4, 4 + len(rows))
+        if target_row < 4:
+            target_row = 4
+
+        try:
+            updates, norm_data, build_err = self._build_datos_general_updates(
+                tab_dg, target_row, data or {}, is_new=True, explicit_sku=clean_sku
+            )
+            if build_err is not None:
+                return build_err
+
+            from services.observability import observe_call
+
+            with observe_call("sheets_service", "append_new_product_row_safe", meta={"cells": len(updates)}):
+                self.service.spreadsheets().values().batchUpdate(
+                    spreadsheetId=self.spreadsheet_id,
+                    body={"valueInputOption": "USER_ENTERED", "data": updates},
+                ).execute()
+        except Exception as exc:
+            from services.observability import safe_error_text
+
+            return {"ok": False, "error": f"Error creando producto '{raw_sku}' en fila {target_row}: {safe_error_text(exc, 240)}"}
+
+        self._sku_catalog_cache = None
+        self._pending_products_cache = None
+
+        # Actualizar caché local datos_general_cache.json si existe
+        try:
+            cache_path = Path(__file__).resolve().parent.parent / "datos_general_cache.json"
+            if cache_path.exists():
+                with open(cache_path, "r", encoding="utf-8") as f:
+                    prods = json.load(f)
+                fotos_norm = norm_data.get("fotos") or {}
+                se_norm = norm_data.get("sin_empaque") or {}
+                ce_norm = norm_data.get("con_empaque") or {}
+                prods.append({
+                    "fila": target_row,
+                    "sku": clean_sku,
+                    "nombre_viejo": "",
+                    "tiene_fotos": bool(
+                        fotos_norm.get("mueble_link")
+                        or fotos_norm.get("tela_link")
+                        or fotos_norm.get("madera_link")
+                        or fotos_norm.get("swatch_link")
+                        or fotos_norm.get("mueble_nombre")
+                    ),
+                    "sin_empaque": {
+                        "frente": se_norm.get("frente", ""),
+                        "fondo": se_norm.get("fondo", ""),
+                        "alto": se_norm.get("alto", ""),
+                        "diametro": se_norm.get("diametro", "n/A"),
+                        "piso_asiento": se_norm.get("piso_asiento", ""),
+                        "peso_kg": se_norm.get("peso_kg", ""),
+                        "metro_3": se_norm.get("metro_3", ""),
+                    },
+                    "con_empaque": {
+                        "frente": ce_norm.get("frente", ""),
+                        "fondo": ce_norm.get("fondo", ""),
+                        "alto": ce_norm.get("alto", ""),
+                        "peso_kg": ce_norm.get("peso_kg", ""),
+                        "metro_cubico": ce_norm.get("metro_cubico", ""),
+                    },
+                    "proveedor": "",
+                    "categoria": norm_data.get("categoria", ""),
+                    "rama": "",
+                    "precio": "",
+                    "costo": "",
+                    "color_tela": "",
+                    "tamano": "",
+                    "modelo": norm_data.get("modelo", ""),
+                    "tipo_mueble": norm_data.get("tipo_mueble", ""),
+                    "nombre_nuevo": norm_data.get("nombre_nuevo", ""),
+                    "fotos": {
+                        "mueble_nombre": fotos_norm.get("mueble_nombre", ""),
+                        "mueble_link": fotos_norm.get("mueble_link", ""),
+                        "tela_nombre": fotos_norm.get("tela_nombre", ""),
+                        "tela_link": fotos_norm.get("tela_link", ""),
+                        "madera_nombre": fotos_norm.get("madera_nombre", ""),
+                        "madera_link": fotos_norm.get("madera_link", ""),
+                        "swatch_nombre": fotos_norm.get("swatch_nombre", ""),
+                        "swatch_link": fotos_norm.get("swatch_link", ""),
+                    },
+                    "bultos": norm_data.get("bultos", "1 BULTO"),
+                    "concatenado_sheet": "",
+                    "medidas_sheet": "",
+                })
+                with open(cache_path, "w", encoding="utf-8") as f:
+                    json.dump(prods, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+        return {
+            "ok": True,
+            "fila": target_row,
+            "sku": clean_sku,
+            "updated_cells": len(updates),
+        }
+
+    def copy_or_upload_photo_to_final(
+        self,
+        *,
+        slot: str,
+        nombre: str,
+        file_id: str = "",
+        file_bytes: Optional[bytes] = None,
+        filename: str = "",
+        categoria: str = "",
+        tipo_mueble: str = "",
+        modelo: str = "",
+        resize_px: int = 2054,
+        already_in_final: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Copia desde Drive o sube bytes locales a la subcarpeta definitiva bajo `fotos odoo`,
+        aplicando formato cuadrado `#FFFFFF` (`2054×2054` por defecto, opcional `1254` o `0` original).
+        NUNCA oculta errores de Drive: devuelve siempre `{"ok": bool, "nombre", "file_id", "link", "dest_path", "error"}`.
+        """
+        slot_key = str(slot or "mueble").strip().lower()
+        if slot_key == "mueble":
+            dest_path = determinar_subcarpeta_destino_mueble(categoria, tipo_mueble, modelo)
+        elif slot_key == "tela":
+            dest_path = "FOTOS TELAS/TELAS"
+        elif slot_key == "madera":
+            dest_path = "FOTOS TELAS/MADERAS"
+        elif slot_key == "swatch":
+            dest_path = "FOTOS TELAS/TELA - MADERA"
+        else:
+            dest_path = "OTROS"
+
+        norm_name = _norm_photo_stem(nombre or filename)
+        if not norm_name:
+            return {
+                "ok": False,
+                "nombre": "",
+                "file_id": "",
+                "link": "",
+                "dest_path": dest_path,
+                "is_public": False,
+                "error": "Nombre oficial de la foto vacío.",
+            }
+
+        try:
+            target_px = 2054 if resize_px is None else int(resize_px)
+        except Exception:
+            target_px = 2054
+
+        clean_file_id = str(file_id or "").strip()
+
+        if already_in_final and clean_file_id and file_bytes is None:
+            is_pub = False
+            try:
+                is_pub, _ = self.ensure_public_read_permission(clean_file_id)
+            except Exception:
+                is_pub = False
+            return {
+                "ok": True,
+                "nombre": norm_name,
+                "file_id": clean_file_id,
+                "link": f"https://drive.google.com/file/d/{clean_file_id}/view?usp=sharing",
+                "dest_path": dest_path,
+                "is_public": bool(is_pub),
+                "error": "",
+            }
+
+        self.ensure_connected()
+        if not self.drive_service:
+            return {
+                "ok": False,
+                "nombre": norm_name,
+                "file_id": "",
+                "link": "",
+                "dest_path": dest_path,
+                "is_public": False,
+                "error": "Google Drive no está conectado.",
+            }
+
+        def _ensure_dest_folder_id() -> str:
+            parts = [p for p in dest_path.replace("\\", "/").split("/") if p]
+            cur_parent = self.fotos_final_drive_id
+            for part in parts:
+                next_parent = self.get_or_create_drive_folder(cur_parent, part)
+                if not next_parent:
+                    raise RuntimeError(f"No se pudo resolver o crear la carpeta destino '{part}' en '{dest_path}'.")
+                cur_parent = next_parent
+            return cur_parent
+
+        def _upload_bytes_strict(payload_bytes: bytes, out_filename: str, mime: str, folder_id: str) -> Dict[str, Any]:
+            media_cls = MediaIoBaseUpload
+            if media_cls is None:
+                try:
+                    from googleapiclient.http import MediaIoBaseUpload as _mcls
+                    media_cls = _mcls
+                except Exception:
+                    media_cls = None
+            media = (
+                media_cls(io.BytesIO(payload_bytes), mimetype=mime, resumable=True)
+                if media_cls is not None
+                else io.BytesIO(payload_bytes)
+            )
+            file_metadata = {"name": out_filename, "parents": [folder_id]}
+            with self._drive_api_lock:
+                uploaded = self.drive_service.files().create(
+                    body=file_metadata,
+                    media_body=media,
+                    fields="id, name, webViewLink",
+                    supportsAllDrives=True,
+                ).execute()
+            new_id = str((uploaded or {}).get("id") or "").strip()
+            if not new_id:
+                raise RuntimeError("Google Drive no devolvió el ID del archivo subido.")
+            self._invalidate_drive_catalog_caches()
+            is_pub, _ = self.ensure_public_read_permission(new_id)
+            link = f"https://drive.google.com/file/d/{new_id}/view?usp=sharing"
+            return {
+                "ok": True,
+                "nombre": norm_name,
+                "file_id": new_id,
+                "link": link,
+                "dest_path": dest_path,
+                "is_public": bool(is_pub),
+                "error": "",
+            }
+
+        try:
+            # Ruta 1: Subida local O descarga+resize desde Drive
+            if file_bytes is not None or (clean_file_id and target_px > 0):
+                raw_payload = bytes(file_bytes) if file_bytes is not None else self.get_drive_file_bytes(
+                    clean_file_id, raise_on_error=True
+                )
+                if not raw_payload:
+                    raise RuntimeError("Los bytes de la imagen están vacíos.")
+
+                if target_px > 0:
+                    from services.ai_prompt_service_v8 import AIPromptServiceV8
+
+                    fmt = AIPromptServiceV8.format_image_2054_white(raw_payload, target_px=target_px)
+                    out_bytes = fmt["png"]
+                    out_filename = f"{norm_name}.png"
+                    out_mime = "image/png"
+                else:
+                    ext = os.path.splitext(str(filename or "").strip())[1].lower() or ".jpg"
+                    out_bytes = raw_payload
+                    out_filename = f"{norm_name}{ext}"
+                    out_mime = self.guess_mime_type(out_filename, default="image/jpeg")
+
+                dest_folder_id = _ensure_dest_folder_id()
+                return _upload_bytes_strict(out_bytes, out_filename, out_mime, dest_folder_id)
+
+            # Ruta 2: Copia directa en Drive sin redimensionar (resize_px == 0)
+            if clean_file_id:
+                ext = os.path.splitext(str(filename or "").strip())[1].lower() or ".jpg"
+                out_filename = f"{norm_name}{ext}"
+                link = self.copy_and_rename_drive_file(
+                    clean_file_id, out_filename, self.fotos_final_drive_id, dest_path
+                )
+                new_id = self.extract_drive_id(link)
+                is_pub, _ = self._last_permission_status.get(new_id, (True, ""))
+                return {
+                    "ok": True,
+                    "nombre": norm_name,
+                    "file_id": new_id,
+                    "link": link,
+                    "dest_path": dest_path,
+                    "is_public": bool(is_pub),
+                    "error": "",
+                }
+
+            return {
+                "ok": False,
+                "nombre": norm_name,
+                "file_id": "",
+                "link": "",
+                "dest_path": dest_path,
+                "is_public": False,
+                "error": "No se proporcionó archivo local ni file_id de Google Drive.",
+            }
+        except Exception as exc:
+            from services.observability import safe_error_text
+
+            return {
+                "ok": False,
+                "nombre": norm_name,
+                "file_id": "",
+                "link": "",
+                "dest_path": dest_path,
+                "is_public": False,
+                "error": f"Error copiando/subiendo '{norm_name}' a '{dest_path}': {safe_error_text(exc, 260)}",
+            }
+
+    def extract_document_specs_ia(
+        self,
+        file_bytes: bytes,
+        mime_type: str = "",
+        filename: str = "",
+        extra_notes: str = "",
+    ) -> Dict[str, Any]:
+        """Método de servicio delegado para extracción de ficha técnica con Gemini."""
+        return extract_document_specs_ia(
+            file_bytes=file_bytes,
+            mime_type=mime_type,
+            filename=filename,
+            extra_notes=extra_notes,
+        )
+
+    def register_many_in_fotos_normalizadas(self, photos: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Registra varios nombres y enlaces con sanitización, validación https:// y protección de columnas fórmula."""
         from services.observability import classify_error, log_event, observe_call, safe_error_text
 
         self.ensure_connected()
         if not self.service:
-            return False
+            return {"ok": False, "error": "Google Sheets no está conectado."}
 
         type_map = {
             "MUEBLE": "MUEBLE",
@@ -2616,18 +3587,29 @@ class SheetsService:
             "SWATCH": ("N", "P", 13, 15),
         }
         prepared = []
-        for photo in photos:
-            name = str(photo.get("nombre", "")).strip()
-            if not name:
+        for photo in photos or []:
+            raw_name = str(photo.get("nombre", "")).strip()
+            if not raw_name:
                 continue
+            safe_name = str(sanitize_sheet_cell(raw_name))
             photo_type = type_map.get(str(photo.get("tipo", "")).upper(), "MUEBLE")
-            link = str(photo.get("link", "")).strip()
-            if not link:
-                link = self.buscar_link_drive_inteligente(name, tipo=photo_type)
-            prepared.append((photo_type, name, name.upper(), link))
+            raw_link_val = photo.get("link")
+            raw_link = "" if raw_link_val is None else str(raw_link_val)
+            has_raw_link = bool(raw_link.strip()) or any(ch in raw_link for ch in ("\t", "\r", "\n"))
+            if not has_raw_link:
+                found_link = self.buscar_link_drive_inteligente(raw_name, tipo=photo_type)
+                raw_link = "" if found_link is None else str(found_link)
+            url_ok, clean_link, url_err = validate_https_url(raw_link)
+            if not url_ok:
+                return {
+                    "ok": False,
+                    "error": f"Enlace inválido para '{raw_name}': {url_err}",
+                    "invalid_link": True,
+                }
+            prepared.append((photo_type, safe_name, raw_name.upper(), clean_link))
 
         if not prepared:
-            return True
+            return {"ok": True, "registered": 0, "updated": 0}
 
         try:
             with observe_call("sheets_service", "register_many_in_fotos_normalizadas", meta={"photos": len(prepared)}) as obs:
@@ -2647,12 +3629,16 @@ class SheetsService:
                         link = row[link_index].strip() if len(row) > link_index and row[link_index] else ""
                         if name:
                             last_rows[photo_type] = sheet_row
-                            existing_rows[photo_type].setdefault(name.upper(), (sheet_row, link))
+                            existing_rows[photo_type].setdefault(name.lstrip("'").upper(), (sheet_row, link))
 
                 updates = []
-                for photo_type, name, name_key, link in prepared:
+                registered_count = 0
+                updated_count = 0
+                for photo_type, safe_name, name_key, link in prepared:
                     name_col, link_col, _, _ = columns[photo_type]
-                    existing = existing_rows[photo_type].get(name_key)
+                    if name_col in FOTOS_NORM_LOCKED_COLS or link_col in FOTOS_NORM_LOCKED_COLS:
+                        raise ValueError(f"Intento bloqueado de escribir en columna fórmula de FOTOS NORMALIZADAS ({name_col}/{link_col})")
+                    existing = existing_rows[photo_type].get(name_key.lstrip("'"))
                     if existing:
                         row_number, current_link = existing
                         if link and link.strip() != (current_link or "").strip():
@@ -2660,21 +3646,23 @@ class SheetsService:
                                 "range": f"'{tab_fn}'!{link_col}{row_number}",
                                 "values": [[link]],
                             })
-                            existing_rows[photo_type][name_key] = (row_number, link)
+                            existing_rows[photo_type][name_key.lstrip("'")] = (row_number, link)
+                            updated_count += 1
                         continue
 
-                    row_number = last_rows[photo_type] + 1
+                    row_number = max(4, last_rows[photo_type] + 1)
                     last_rows[photo_type] = row_number
-                    existing_rows[photo_type][name_key] = (row_number, link)
+                    existing_rows[photo_type][name_key.lstrip("'")] = (row_number, link)
                     updates.append({
                         "range": f"'{tab_fn}'!{name_col}{row_number}",
-                        "values": [[name]],
+                        "values": [[safe_name]],
                     })
                     if link:
                         updates.append({
                             "range": f"'{tab_fn}'!{link_col}{row_number}",
                             "values": [[link]],
                         })
+                    registered_count += 1
 
                 obs["meta"]["updates"] = len(updates)
                 if updates:
@@ -2683,7 +3671,7 @@ class SheetsService:
                         body={"valueInputOption": "USER_ENTERED", "data": updates},
                     ).execute()
 
-                for photo_type, name, name_key, link in prepared:
+                for photo_type, safe_name, name_key, link in prepared:
                     if not link:
                         continue
                     clean_name = os.path.splitext(name_key)[0].strip()
@@ -2696,7 +3684,7 @@ class SheetsService:
                         self._fn_catalog[name_key] = link
                         self._fn_catalog[clean_name] = link
                     self._drive_link_cache[f"{photo_type}:{clean_name}"] = link
-                return True
+                return {"ok": True, "registered": registered_count, "updated": updated_count}
         except Exception as error:
             log_event(
                 "sheets.fotos_normalizadas.register_failed",
@@ -2707,17 +3695,18 @@ class SheetsService:
                 error_class=classify_error(error),
                 meta={"error": safe_error_text(error, 220)},
             )
-            return False
+            return {"ok": False, "error": safe_error_text(error, 220)}
 
     def register_in_fotos_normalizadas(self, foto_tipo: str, nombre_foto: str, link_foto: str = "") -> bool:
         """Registra una foto usando el flujo por lotes para conservar compatibilidad."""
         if not nombre_foto or not str(nombre_foto).strip():
             return False
-        return self.register_many_in_fotos_normalizadas([{
+        res = self.register_many_in_fotos_normalizadas([{
             "tipo": foto_tipo,
             "nombre": nombre_foto,
             "link": link_foto,
         }])
+        return bool(isinstance(res, dict) and res.get("ok"))
 
     def test_connection(self) -> Dict[str, Any]:
         """Verifica el estado de conexión real con Google Sheets."""

@@ -241,6 +241,7 @@ class TestRule1CleanSingleLineUI(unittest.TestCase):
             "modules/prompt_studio_v7.py",
             "modules/prompt_studio_v8.py",
             "modules/alta_fotos_hub.py",
+            "modules/odoo_catalog.py",
         )
         for rel in ui_files:
             src = (REPO_ROOT / rel).read_text(encoding="utf-8")
@@ -512,8 +513,8 @@ class TestRule4FoldersModelsParallelismResponsiveAndSecrets(unittest.TestCase):
         self.assertIn("@media (max-width: 640px)", main_src)
 
     def test_zero_hardcoded_secrets_in_v8_observability_and_ci(self) -> None:
-        # Layer A: Strict static regex scan across ALL V8, observability, runtime, CI,
-        # docs, and newly added test files (zero credential literals permitted).
+        # Layer A: Strict static regex scan across ALL production .py files in BUENA-ESPERO,
+        # CI workflows, .env.example, docs, and apps_script (zero plaintext or base64 secrets).
         secret_patterns = [
             re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
             re.compile(r"ya29\.[0-9A-Za-z._-]+"),
@@ -525,25 +526,40 @@ class TestRule4FoldersModelsParallelismResponsiveAndSecrets(unittest.TestCase):
             re.compile("eyJ0b2tl" + "biI6"),
             re.compile("ewogIC" + "J0eX"),
         ]
-        strict_paths = [
-            REPO_ROOT / "modules" / "prompt_studio_v8.py",
+        all_prod_py = sorted(
+            p for p in REPO_ROOT.rglob("*.py")
+            if ".git" not in p.parts
+            and "__pycache__" not in p.parts
+            and "tests" not in p.parts
+        )
+        required_prod_paths = {
+            REPO_ROOT / "main.py",
+            REPO_ROOT / "services" / "sheets_service.py",
+            REPO_ROOT / "services" / "ai_prompt_service_v7.py",
             REPO_ROOT / "services" / "ai_prompt_service_v8.py",
-            REPO_ROOT / "services" / "fabric_composer_v8.py",
-            REPO_ROOT / "services" / "observability.py",
-            REPO_ROOT / "services" / "gemini_runtime.py",
-            REPO_ROOT / "services" / "ai_prompt_service_v5.py",
+            REPO_ROOT / "modules" / "odoo_catalog.py",
+            REPO_ROOT / "modules" / "alta_fotos_hub.py",
+        }
+        for req_path in required_prod_paths:
+            self.assertIn(req_path, all_prod_py, f"Expected production Python file missing: {req_path}")
+
+        strict_paths = list(all_prod_py) + [
             REPO_ROOT / "tests" / "test_observability.py",
             REPO_ROOT / "tests" / "test_gemini_contract.py",
             REPO_ROOT / "RENDER_DEPLOY.md",
+            REPO_ROOT / ".env.example",
         ]
-        gh_dir = REPO_ROOT / ".github"
-        if gh_dir.exists():
-            strict_paths.extend(sorted(p for p in gh_dir.rglob("*") if p.is_file()))
+        for extra_dir in (REPO_ROOT / ".github", REPO_ROOT / "apps_script"):
+            if extra_dir.exists():
+                strict_paths.extend(sorted(p for p in extra_dir.rglob("*") if p.is_file()))
 
+        seen_strict: set[Path] = set()
         for path in strict_paths:
+            if path in seen_strict:
+                continue
+            seen_strict.add(path)
             self.assertTrue(path.exists(), f"Expected audited path missing: {path}")
-            content = path.read_text(encoding="utf-8")
-            # Only ignore regex pattern definition lines in observability.py / test_gemini_contract.py
+            content = path.read_text(encoding="utf-8", errors="ignore")
             lines_to_scan = [
                 ln for ln in content.splitlines()
                 if not (
@@ -558,65 +574,29 @@ class TestRule4FoldersModelsParallelismResponsiveAndSecrets(unittest.TestCase):
                     f"Potential hardcoded secret matched {pat.pattern} in {path.relative_to(REPO_ROOT)}",
                 )
 
-        # Layer B: Dynamic decoded-legacy-secret leak guard across ALL tracked text files
-        # in the repo (preserves pre-existing legacy base64 blobs in main.py,
-        # ai_prompt_service_v7.py, sheets_service.py for Render & test_v7.py:532,
-        # while asserting ZERO decoded live secrets appear in plaintext anywhere).
-        forbidden_needles: list[tuple[str, str]] = []
-        main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
-        v7_src = (REPO_ROOT / "services" / "ai_prompt_service_v7.py").read_text(encoding="utf-8")
-        sheets_src = (REPO_ROOT / "services" / "sheets_service.py").read_text(encoding="utf-8")
-
-        m_main_aq = re.search(r'"(' + "QVEu" + r'[A-Za-z0-9+/=]+)"', main_src)
-        if m_main_aq:
-            aq_real = base64.b64decode(m_main_aq.group(1)).decode("utf-8", errors="ignore")
-            if len(aq_real) >= 20:
-                forbidden_needles.append(("legacy_main_aq", aq_real[:20]))
-
-        m_v7_aq = re.search(r'"(' + "QVEu" + r'[A-Za-z0-9+/=]+)"', v7_src)
-        if m_v7_aq:
-            v7_aq_real = base64.b64decode(m_v7_aq.group(1)).decode("utf-8", errors="ignore")
-            if len(v7_aq_real) >= 20:
-                forbidden_needles.append(("legacy_v7_aq", v7_aq_real[:20]))
-
-        m_oauth = re.search(r'b64decode\("(' + "eyJ0b2tl" + r'biI6[^"]+)"\)', sheets_src)
-        if m_oauth:
-            oauth_obj = json.loads(base64.b64decode(m_oauth.group(1)).decode("utf-8"))
-            if oauth_obj.get("client_secret"):
-                forbidden_needles.append(("legacy_oauth_client_secret", oauth_obj["client_secret"]))
-                forbidden_needles.append(("legacy_oauth_client_secret_prefix", oauth_obj["client_secret"][:16]))
-            if oauth_obj.get("token"):
-                forbidden_needles.append(("legacy_oauth_token_prefix", oauth_obj["token"][:20]))
-            if oauth_obj.get("refresh_token"):
-                forbidden_needles.append(("legacy_oauth_refresh_prefix", oauth_obj["refresh_token"][:20]))
-
-        m_sa = re.search(r'b64decode\("(' + "ewogIC" + r'J0eX[^"]+)"\)', sheets_src)
-        if m_sa:
-            sa_obj = json.loads(base64.b64decode(m_sa.group(1)).decode("utf-8"))
-            if sa_obj.get("private_key_id"):
-                forbidden_needles.append(("legacy_sa_private_key_id", sa_obj["private_key_id"]))
-            pk_lines = [
-                ln.strip()
-                for ln in str(sa_obj.get("private_key") or "").splitlines()
-                if ln.strip() and not ln.startswith("-----")
+        # Layer B: Scan ALL test files for real base64/OAuth/PEM credential leaks
+        # without false-positiving on synthetic unit-test fixture strings.
+        test_only_patterns = [
+            re.compile(r"ya29\.[0-9A-Za-z._-]{12,}"),
+            re.compile(r"GOCSPX-[0-9A-Za-z_-]{12,}"),
+            re.compile(r"1//[0-9A-Za-z._-]{20,}"),
+            re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+            re.compile("QVEu" + "QWI4" + r"[A-Za-z0-9+/=]{12,}"),
+            re.compile("eyJ0b2tl" + "biI6" + r"[A-Za-z0-9+/=]{12,}"),
+            re.compile("ewogIC" + "J0eX" + r"[A-Za-z0-9+/=]{12,}"),
+        ]
+        for tpath in sorted((REPO_ROOT / "tests").rglob("*.py")):
+            if "__pycache__" in tpath.parts:
+                continue
+            t_lines = [
+                ln for ln in tpath.read_text(encoding="utf-8", errors="ignore").splitlines()
+                if not (tpath.name == "test_gemini_contract.py" and "re.compile(" in ln)
             ]
-            for idx, pk_ln in enumerate(pk_lines[:2]):
-                if len(pk_ln) >= 24:
-                    forbidden_needles.append((f"legacy_sa_pk_line{idx}", pk_ln[:24]))
-
-        scan_exts = {".py", ".yml", ".yaml", ".md", ".toml", ".txt", ".json"}
-        for path in sorted(REPO_ROOT.rglob("*")):
-            if ".git" in path.parts or "__pycache__" in path.parts or not path.is_file():
-                continue
-            if path.suffix.lower() not in scan_exts:
-                continue
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            for label, needle in forbidden_needles:
-                # Never include `needle` in failure message so CI logs never print a live secret!
-                self.assertNotIn(
-                    needle,
-                    text,
-                    f"Decoded legacy credential ({label}, len={len(needle)}) leaked into {path.relative_to(REPO_ROOT)}",
+            t_joined = "\n".join(t_lines)
+            for pat in test_only_patterns:
+                self.assertIsNone(
+                    pat.search(t_joined),
+                    f"Potential hardcoded credential matched {pat.pattern} in {tpath.relative_to(REPO_ROOT)}",
                 )
 
 
@@ -635,6 +615,7 @@ class TestVersionRetentionContract(unittest.TestCase):
             "services.ai_prompt_service_v8",
             "services.fabric_composer_v8",
             "modules.prompt_studio_v8",
+            "modules.odoo_catalog",
             "services.observability",
         ]
         for mod_name in kept_modules:
@@ -647,6 +628,7 @@ class TestVersionRetentionContract(unittest.TestCase):
             "modules.prompt_studio_v7",
             "modules.prompt_studio_unified",
             "modules.prompt_studio_v1",
+            "modules.odoo_catalog",
             "modules.alta_fotos_hub",
         ):
             self.assertIn(expected_wire, main_src)

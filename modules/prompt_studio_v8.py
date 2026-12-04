@@ -33,6 +33,7 @@ import streamlit.components.v1 as components
 
 from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (
+    build_resilient_photo_img_html,
     inject_drag_only_uploader_guard,
     integrate_user_comment_into_prompt,
     load_drive_file_cached,
@@ -856,49 +857,6 @@ def render_v8_photos_strip_76(
                 }});
             }}
 
-            function requestHostBridgeCopyImage(dataUri, fileName) {{
-                return new Promise(function(resolve) {{
-                    var targets = [];
-                    try {{
-                        if (window.top && window.top !== window && typeof window.top.postMessage === "function") {{
-                            targets.push(window.top);
-                        }}
-                    }} catch (e1) {{}}
-                    if (!targets.length) {{
-                        resolve(false);
-                        return;
-                    }}
-                    var reqId = "v8cp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
-                    var done = false;
-                    var timer = setTimeout(function() {{
-                        if (done) return;
-                        done = true;
-                        window.removeEventListener("message", onMsg);
-                        resolve(false);
-                    }}, 1400);
-                    function onMsg(ev) {{
-                        var d = ev && ev.data;
-                        if (!d || d.type !== "CREATA_PROMPTS_COPY_IMAGE_RESULT" || d.requestId !== reqId) return;
-                        if (done) return;
-                        done = true;
-                        clearTimeout(timer);
-                        window.removeEventListener("message", onMsg);
-                        resolve(Boolean(d.ok));
-                    }}
-                    window.addEventListener("message", onMsg);
-                    var payload = {{
-                        type: "CREATA_PROMPTS_COPY_IMAGE",
-                        requestId: reqId,
-                        dataUri: dataUri,
-                        dataUrl: dataUri,
-                        fileName: fileName || "foto.png"
-                    }};
-                    for (var i = 0; i < targets.length; i++) {{
-                        try {{ targets[i].postMessage(payload, "*"); }} catch (ePost) {{}}
-                    }}
-                }});
-            }}
-
             function triggerFallbackDownload(imgSource, blob, fileName) {{
                 var a = document.createElement("a");
                 var revokeUrl = null;
@@ -917,6 +875,21 @@ def render_v8_photos_strip_76(
                 }}
             }}
 
+            function getDesktopBridge() {{
+                var candidates = [window];
+                try {{ if (window.parent && window.parent !== window) candidates.push(window.parent); }} catch (e1) {{}}
+                try {{ if (window.top && window.top !== window && window.top !== window.parent) candidates.push(window.top); }} catch (e2) {{}}
+                for (var i = 0; i < candidates.length; i++) {{
+                    try {{
+                        var w = candidates[i];
+                        if (w && w.estudioIADesktop && typeof w.estudioIADesktop.copyImageDataUrl === "function") {{
+                            return w.estudioIADesktop;
+                        }}
+                    }} catch (e3) {{}}
+                }}
+                return null;
+            }}
+
             function bindCopy(btnId, msgId, imgSource, fileName) {{
                 var btn = document.getElementById(btnId);
                 var msg = document.getElementById(msgId);
@@ -933,21 +906,27 @@ def render_v8_photos_strip_76(
                     var copiedImage = false;
                     try {{
                         try {{
-                            await writePngToWindowClipboard(window, readyPngBlob, activePromise);
-                            copiedImage = true;
-                        }} catch (eSelf) {{}}
+                            var desktopBridge = getDesktopBridge();
+                            if (desktopBridge) {{
+                                var pngBlob0 = readyPngBlob || await activePromise;
+                                var pngDataUrl = (typeof imgSource === "string" && imgSource.indexOf("data:image/png;base64,") === 0)
+                                    ? imgSource
+                                    : await blobToDataUri(pngBlob0);
+                                var ipcRes = await desktopBridge.copyImageDataUrl(pngDataUrl);
+                                if (ipcRes && ipcRes.ok) copiedImage = true;
+                            }}
+                        }} catch (eDesktop) {{}}
+                        if (!copiedImage) {{
+                            try {{
+                                await writePngToWindowClipboard(window, readyPngBlob, activePromise);
+                                copiedImage = true;
+                            }} catch (eSelf) {{}}
+                        }}
                         if (!copiedImage && window.parent && window.parent !== window) {{
                             try {{
                                 await writePngToWindowClipboard(window.parent, readyPngBlob, activePromise);
                                 copiedImage = true;
                             }} catch (eParent) {{}}
-                        }}
-                        if (!copiedImage) {{
-                            var resolvedBlob = readyPngBlob || await activePromise;
-                            var bridgeUri = (typeof imgSource === "string" && imgSource.indexOf("data:") === 0)
-                                ? imgSource
-                                : await blobToDataUri(resolvedBlob);
-                            copiedImage = await requestHostBridgeCopyImage(bridgeUri, fileName);
                         }}
                         if (copiedImage) {{
                             if (msg) msg.textContent = "✅ " + (fileName || "Copiada");
@@ -1004,7 +983,7 @@ def _get_search_preview_src_v8(
             if t_bytes:
                 return f"data:image/jpeg;base64,{base64.b64encode(t_bytes).decode('ascii')}"
         if allow_network:
-            net_bytes = sheets_service.get_drive_thumbnail_bytes(f_id, t_link, allow_full_fallback=False)
+            net_bytes = sheets_service.get_drive_thumbnail_bytes(f_id, t_link, allow_full_fallback=True)
             if net_bytes:
                 t_bytes = make_thumbnail_bytes(net_bytes, max_dim=max_dim)
                 if t_bytes:
@@ -1402,7 +1381,7 @@ def _render_floating_photo_menu_v8(
                     "thumbnailLink": lh.get("thumbnailLink", ""),
                 })
 
-        if q_clean and matches:
+        if matches:
             top_to_warm = [
                 m for m in matches[:6]
                 if m.get("id")
@@ -1413,7 +1392,7 @@ def _render_floating_photo_menu_v8(
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(3, len(top_to_warm))) as ex:
                     for _ in ex.map(
                         lambda m: sheets_service.get_drive_thumbnail_bytes(
-                            m["id"], m.get("thumbnailLink", ""), allow_full_fallback=False
+                            m["id"], m.get("thumbnailLink", ""), allow_full_fallback=True
                         ),
                         top_to_warm,
                     ):
@@ -1450,14 +1429,22 @@ def _render_floating_photo_menu_v8(
 
         if matches:
             top_it = matches[0]
-            prev_src = _get_search_preview_src_v8(top_it, max_dim=160, allow_network=bool(q_clean))
-            if prev_src:
+            prev_src = _get_search_preview_src_v8(top_it, max_dim=160, allow_network=True)
+            img_tag = build_resilient_photo_img_html(
+                data_uri=prev_src,
+                drive_id=str(top_it.get("id") or ""),
+                alt=str(top_it.get("name") or "Foto"),
+                size_px=76,
+                extra_class="v8-search-thumb",
+                border_color="#38BDF8",
+                radius_px=6,
+            )
+            if img_tag:
                 safe_nm = str(top_it.get("name") or "Foto").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 st.markdown(
                     f'<div style="display:flex;align-items:center;gap:8px;padding:4px;background:#0F172A;'
                     f'border:1px solid #1E293B;border-radius:8px;">'
-                    f'<img class="v8-search-thumb" src="{prev_src}" style="width:76px;height:76px;object-fit:cover;'
-                    f'border-radius:6px;border:1px solid #38BDF8;" />'
+                    f'{img_tag}'
                     f'<div style="font-size:11px;color:#F8FAFC;font-weight:600;overflow:hidden;text-overflow:ellipsis;">'
                     f'{safe_nm}</div></div>',
                     unsafe_allow_html=True,

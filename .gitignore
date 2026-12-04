@@ -32,3 +32,10 @@ Thumbs.db
 
 sku_catalog_cache.json
 *.json.bak
+
+# Desktop packaging artifacts
+desktop/node_modules/
+desktop/dist/
+dist/
+build/
+
