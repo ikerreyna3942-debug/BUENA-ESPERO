@@ -190,6 +190,42 @@ class TestV1_2AndCommentIntegrator(unittest.TestCase):
         self.assertLessEqual(int(m_w.group(1)), 420, "La ventana debe poder hacerse chica en ancho")
         self.assertLessEqual(int(m_h.group(1)), 480, "La ventana debe poder hacerse chica en alto")
 
+    def test_v12_and_v6_popover_callbacks_reset_before_widget_instantiation(self) -> None:
+        import importlib
+        import streamlit as st_mod
+
+        m_v12 = importlib.import_module("modules.prompt_studio_v1_2")
+        m_v6 = importlib.import_module("modules.prompt_studio_unified")
+
+        st_mod.session_state.clear()
+        st_mod.session_state["v8_render_tick"] = 0
+        st_mod.session_state["v12_pop_cat_0"] = "🔄 Actualizar Drive"
+        m_v12._on_pop_cat_change_v12(0)
+        self.assertEqual(st_mod.session_state["v12_pop_cat_0"], "🛋️ Muebles")
+        self.assertEqual(st_mod.session_state["v8_render_tick"], 1)
+
+        st_mod.session_state["v12_pop_pick_0"] = "SILLA_VIENA"
+        m_v12._on_pop_pick_change_v12(0, "mueble")
+        self.assertEqual(st_mod.session_state["v12_apply_pick_mueble_0"], "SILLA_VIENA")
+        self.assertEqual(st_mod.session_state["v12_pop_pick_0"], m_v12._V12_POP_PICK_PLACEHOLDER)
+
+        st_mod.session_state["uni_pop_cat_0"] = "🔄 Actualizar Drive"
+        m_v6._on_pop_cat_change_v6(0)
+        self.assertEqual(st_mod.session_state["uni_pop_cat_0"], "🛋️ Muebles")
+        self.assertEqual(st_mod.session_state["v8_render_tick"], 2)
+
+        st_mod.session_state["uni_pop_pick_0"] = "LINO_ARENA"
+        m_v6._on_pop_pick_change_v6(0, "fabric")
+        self.assertEqual(st_mod.session_state["uni_apply_pick_fabric_0"], "LINO_ARENA")
+        self.assertEqual(st_mod.session_state["uni_pop_pick_0"], m_v6._V6_POP_PICK_PLACEHOLDER)
+
+        v12_src = (REPO_ROOT / "modules/prompt_studio_v1_2.py").read_text(encoding="utf-8")
+        v6_src = (REPO_ROOT / "modules/prompt_studio_unified.py").read_text(encoding="utf-8")
+        self.assertIn("on_change=_on_pop_cat_change_v12", v12_src)
+        self.assertIn("on_change=_on_pop_pick_change_v12", v12_src)
+        self.assertIn("on_change=_on_pop_cat_change_v6", v6_src)
+        self.assertIn("on_change=_on_pop_pick_change_v6", v6_src)
+
 
 if __name__ == "__main__":
     unittest.main()

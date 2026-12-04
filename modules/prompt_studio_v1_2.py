@@ -111,6 +111,30 @@ def _select_catalog_item_v12(
     return [], [], ""
 
 
+_V12_POP_CAT_OPTIONS = ("🛋️ Muebles", "🧵 Telas", "🪵 Maderas", "🔄 Actualizar Drive")
+_V12_POP_PICK_PLACEHOLDER = "➕ Seleccionar resultado…"
+
+
+def _on_pop_cat_change_v12(ck: int) -> None:
+    """Callback on_change para actualizar Drive y reiniciar selector antes de instanciar widgets."""
+    cat_key = f"v12_pop_cat_{ck}"
+    if st.session_state.get(cat_key) == "🔄 Actualizar Drive":
+        st.session_state[cat_key] = "🛋️ Muebles"
+        sheets_service._invalidate_drive_catalog_caches()
+        sheets_service._resolved_folder_ids.clear()
+        invalidate_v8_catalog_caches()
+        st.session_state["v8_render_tick"] = int(st.session_state.get("v8_render_tick", 0)) + 1
+
+
+def _on_pop_pick_change_v12(ck: int, target_kind: str) -> None:
+    """Callback on_change para aplicar resultado elegido y reiniciar el selector."""
+    pick_key = f"v12_pop_pick_{ck}"
+    chosen = st.session_state.get(pick_key)
+    if chosen and chosen != _V12_POP_PICK_PLACEHOLDER:
+        st.session_state[f"v12_apply_pick_{target_kind}_{ck}"] = chosen
+        st.session_state[pick_key] = _V12_POP_PICK_PLACEHOLDER
+
+
 def render_prompt_studio_v1_2() -> None:
     if "clear_key_v12" not in st.session_state:
         st.session_state.clear_key_v12 = 0
@@ -262,18 +286,20 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             total_catalog = len(all_muebles_cat) + len(all_telas_cat) + len(all_maderas_cat)
             with c_pop:
                 with st.popover(f"🔍 Buscar ({total_catalog})", use_container_width=True):
+                    cat_key = f"v12_pop_cat_{ck}"
+                    if st.session_state.get(cat_key) == "🔄 Actualizar Drive":
+                        _on_pop_cat_change_v12(ck)
+                        st.rerun()
+                    elif st.session_state.get(cat_key) not in _V12_POP_CAT_OPTIONS:
+                        st.session_state[cat_key] = "🛋️ Muebles"
                     p_cat = st.selectbox(
                         "Categoría",
-                        ["🛋️ Muebles", "🧵 Telas", "🪵 Maderas", "🔄 Actualizar Drive"],
-                        key=f"v12_pop_cat_{ck}",
+                        list(_V12_POP_CAT_OPTIONS),
+                        key=cat_key,
+                        on_change=_on_pop_cat_change_v12,
+                        args=(ck,),
                         label_visibility="collapsed",
                     )
-                    if p_cat == "🔄 Actualizar Drive":
-                        sheets_service._invalidate_drive_catalog_caches()
-                        invalidate_v8_catalog_caches()
-                        st.session_state["v8_render_tick"] = tick + 1
-                        st.session_state[f"v12_pop_cat_{ck}"] = "🛋️ Muebles"
-                        st.rerun()
                     q_txt = st.text_input(
                         "Buscar",
                         key=f"v12_pop_q_{ck}",
@@ -292,16 +318,18 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         if str(x.get("name") or "").strip()
                         and (not q_txt or q_txt in str(x.get("name") or "").upper())
                     ][:60]
-                    pick_opts = ["➕ Seleccionar resultado…"] + matches
-                    picked_res = st.selectbox(
+                    pick_opts = [_V12_POP_PICK_PLACEHOLDER] + matches
+                    pick_key = f"v12_pop_pick_{ck}"
+                    if st.session_state.get(pick_key) not in pick_opts:
+                        st.session_state[pick_key] = _V12_POP_PICK_PLACEHOLDER
+                    st.selectbox(
                         "Resultados",
                         pick_opts,
-                        key=f"v12_pop_pick_{ck}",
+                        key=pick_key,
+                        on_change=_on_pop_pick_change_v12,
+                        args=(ck, target_kind),
                         label_visibility="collapsed",
                     )
-                    if picked_res and picked_res != "➕ Seleccionar resultado…":
-                        st.session_state[f"v12_apply_pick_{target_kind}_{ck}"] = picked_res
-                        st.rerun()
 
             m_bytes, m_names, m_source = _select_catalog_item_v12(
                 "mueble", ck, "🛋️ Mueble", filtered_muebles, accept_multiple=True
