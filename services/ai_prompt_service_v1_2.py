@@ -97,50 +97,140 @@ def _finalize_prompt(prompt_text: str, notas_usuario: str) -> str:
     return integrate_comment_semantically(prompt_text, clean_notes, allow_ai=True)
 
 
+def _prepare_fast_vision_bytes(image_bytes: bytes, max_side: int = 768, quality: int = 80) -> bytes:
+    """Comprime la copia de análisis visual a JPEG ligero (~70 KB) para subir 50x más rápido en internet lento."""
+    if not image_bytes or len(image_bytes) <= 95_000:
+        return image_bytes
+    try:
+        import io
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            img = ImageOps.exif_transpose(img)
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            elif img.mode == "L":
+                img = img.convert("RGB")
+            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            img.save(out, format="JPEG", quality=quality, optimize=True)
+            compressed = out.getvalue()
+            return compressed if compressed and len(compressed) < len(image_bytes) else image_bytes
+    except Exception:
+        return image_bytes
+
+
 class AIPromptServiceV1_2:
     """Motor V1.2 sobre la simplicidad de V1 con 2048×2048, cero filtro rosa, limpieza de luces/sombras y comentarios integrados."""
 
-    def analyze_furniture_image(self, image_bytes: bytes, furniture_name: str = "") -> Dict[str, Any]:
+    def __init__(self) -> None:
+        import tempfile
+        import threading
+        from pathlib import Path
+
+        self._vision_cache_lock = threading.Lock()
+        self._vision_cache: Dict[str, Dict[str, Any]] = {}
+        self._vision_cache_path = Path(tempfile.gettempdir()) / "buena_espero_v12_vision_cache_v1.json"
+        self._load_vision_cache()
+
+    def _load_vision_cache(self) -> None:
         try:
-            res = _v1_service.analyze_furniture_image(image_bytes, furniture_name)
+            import json
+
+            if self._vision_cache_path.is_file():
+                data = json.loads(self._vision_cache_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self._vision_cache = {
+                        str(k): v for k, v in list(data.items())[-200:] if isinstance(v, dict)
+                    }
+        except Exception:
+            pass
+
+    def _save_vision_cache(self) -> None:
+        try:
+            import json
+
+            with self._vision_cache_lock:
+                payload = dict(list(self._vision_cache.items())[-200:])
+            tmp = self._vision_cache_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self._vision_cache_path)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _vision_cache_key(kind: str, image_bytes: bytes, label: str) -> str:
+        import hashlib
+
+        h = hashlib.sha256(image_bytes or b"").hexdigest()[:24]
+        return f"{kind}:{h}:{str(label or '').strip().upper()[:40]}"
+
+    def _get_cached_or_analyze(
+        self,
+        kind: str,
+        image_bytes: bytes,
+        label: str,
+        fn: Any,
+        fallback: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        ckey = self._vision_cache_key(kind, image_bytes, label)
+        with self._vision_cache_lock:
+            cached = self._vision_cache.get(ckey)
+        if isinstance(cached, dict) and cached:
+            return dict(cached)
+        try:
+            fast_bytes = _prepare_fast_vision_bytes(image_bytes)
+            res = fn(fast_bytes, label)
             if isinstance(res, dict) and res:
+                with self._vision_cache_lock:
+                    self._vision_cache[ckey] = dict(res)
+                self._save_vision_cache()
                 return res
         except Exception:
             pass
-        return {
-            "furniture_item": furniture_name or "furniture piece",
-            "camera_angle": "the exact same camera angle as the original photo",
-            "geometric_structure": "the exact same geometry and structural shape",
-            "exact_color_palette": "exact original color",
-            "existing_materials": "exact original fabric and wood materials",
-        }
+        return fallback
+
+    def analyze_furniture_image(self, image_bytes: bytes, furniture_name: str = "") -> Dict[str, Any]:
+        return self._get_cached_or_analyze(
+            "furn",
+            image_bytes,
+            furniture_name,
+            _v1_service.analyze_furniture_image,
+            {
+                "furniture_item": furniture_name or "furniture piece",
+                "camera_angle": "the exact same camera angle as the original photo",
+                "geometric_structure": "the exact same geometry and structural shape",
+                "exact_color_palette": "exact original color",
+                "existing_materials": "exact original fabric and wood materials",
+            },
+        )
 
     def analyze_fabric_swatch(self, image_bytes: bytes, fabric_name: str = "") -> Dict[str, Any]:
-        try:
-            res = _v1_service.analyze_fabric_swatch(image_bytes, fabric_name)
-            if isinstance(res, dict) and res:
-                return res
-        except Exception:
-            pass
-        return {
-            "name": fabric_name or "selected fabric",
-            "color_description": "exact true-to-life color from the fabric sample",
-            "texture_detail": "exact micro-weave yarn texture from the fabric sample",
-        }
+        return self._get_cached_or_analyze(
+            "fab",
+            image_bytes,
+            fabric_name,
+            _v1_service.analyze_fabric_swatch,
+            {
+                "name": fabric_name or "selected fabric",
+                "color_description": "exact true-to-life color from the fabric sample",
+                "texture_detail": "exact micro-weave yarn texture from the fabric sample",
+            },
+        )
 
     def analyze_wood_swatch(self, image_bytes: bytes, wood_name: str = "") -> Dict[str, Any]:
-        try:
-            res = _v1_service.analyze_wood_swatch(image_bytes, wood_name)
-            if isinstance(res, dict) and res:
-                return res
-        except Exception:
-            pass
-        return {
-            "name": wood_name or "selected wood",
-            "color_description": "exact natural wood tone from the wood sample",
-            "texture_detail": "natural anatomical wood grain flow",
-            "finish_type": "clean satin-matte natural finish",
-        }
+        return self._get_cached_or_analyze(
+            "wood",
+            image_bytes,
+            wood_name,
+            _v1_service.analyze_wood_swatch,
+            {
+                "name": wood_name or "selected wood",
+                "color_description": "exact natural wood tone from the wood sample",
+                "texture_detail": "natural anatomical wood grain flow",
+                "finish_type": "clean satin-matte natural finish",
+            },
+        )
 
     @staticmethod
     def format_image_2048_white(image_bytes: bytes, target_px: int = V1_2_TARGET_PX) -> bytes:

@@ -1552,6 +1552,7 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
             "desktop/main.js",
             "desktop/package.json",
             "modules/prompt_studio_v1_2.py",
+            "services/ai_prompt_service_v1_2.py",
             "modules/prompt_studio_v7.py",
             "modules/prompt_studio_unified.py",
             "tests/test_v1_2_and_comments.py",

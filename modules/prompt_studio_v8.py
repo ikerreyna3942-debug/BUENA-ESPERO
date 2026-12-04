@@ -308,7 +308,7 @@ def _scan_local_maderas_folders() -> List[Dict[str, str]]:
     return _scan_local_rel_paths(_LOCAL_MADERAS_REL_PATHS, source_label="Maderas")
 
 
-@st.cache_data(ttl=120, max_entries=2, show_spinner="📂 Cargando catálogo de fotos...")
+@st.cache_data(ttl=1800, max_entries=2, show_spinner="📂 Cargando catálogo de fotos...")
 def cargar_todo_catalogo_v8(
     refresh_tick: int = 0,
 ) -> Tuple[List[Dict[str, str]], List[Dict[str, str]], List[Dict[str, str]]]:
@@ -320,35 +320,39 @@ def cargar_todo_catalogo_v8(
     f_keys = ["RENDER", "SUBIR", "COTIZACION", "SM_MUEBLERIA"]
     app_dir = Path(__file__).resolve().parent.parent
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as ex:
+    def _fetch_drive_batches() -> Dict[str, List[Dict[str, str]]]:
+        try:
+            if sheets_service.ensure_connected():
+                folder_map = {
+                    "RENDER": _resolve_furniture_drive_id("RENDER"),
+                    "SUBIR": _resolve_furniture_drive_id("SUBIR"),
+                    "COTIZACION": _resolve_furniture_drive_id("COTIZACION"),
+                    "SM_MUEBLERIA": _resolve_furniture_drive_id("SM_MUEBLERIA"),
+                    "TELAS": FOLDER_TELAS_DRIVE_ID,
+                    "MADERAS": FOLDER_MADERAS_DRIVE_ID,
+                }
+                return sheets_service.get_multiple_drive_folders_files(
+                    folder_map,
+                    recursive=True,
+                    max_depth=4,
+                    ttl=1800,
+                    stale_ok=True,
+                )
+        except Exception:
+            pass
+        return {}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        fut_drive = ex.submit(_fetch_drive_batches)
         fut_loc = {k: ex.submit(_scan_local_furniture_folder, k) for k in f_keys}
         fut_wood = ex.submit(_scan_local_dir, app_dir / "muestras_madera", False)
         fut_telas_loc = ex.submit(_scan_local_telas_folders)
         fut_wood_loc = ex.submit(_scan_local_maderas_folders)
+        drive_batches = fut_drive.result()
         local_by_key = {k: fut.result() for k, fut in fut_loc.items()}
         local_maderas = fut_wood.result()
         local_telas = fut_telas_loc.result()
         local_drive_maderas = fut_wood_loc.result()
-
-    drive_batches: Dict[str, List[Dict[str, str]]] = {}
-    try:
-        if sheets_service.ensure_connected():
-            folder_map = {
-                "RENDER": _resolve_furniture_drive_id("RENDER"),
-                "SUBIR": _resolve_furniture_drive_id("SUBIR"),
-                "COTIZACION": _resolve_furniture_drive_id("COTIZACION"),
-                "SM_MUEBLERIA": _resolve_furniture_drive_id("SM_MUEBLERIA"),
-                "TELAS": FOLDER_TELAS_DRIVE_ID,
-                "MADERAS": FOLDER_MADERAS_DRIVE_ID,
-            }
-            drive_batches = sheets_service.get_multiple_drive_folders_files(
-                folder_map,
-                recursive=True,
-                max_depth=4,
-                ttl=120,
-            )
-    except Exception:
-        drive_batches = {}
 
     all_muebles: List[Dict[str, str]] = []
     for k in f_keys:

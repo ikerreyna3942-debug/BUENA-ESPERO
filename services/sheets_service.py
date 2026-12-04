@@ -697,17 +697,22 @@ class SheetsService:
         self._resolved_folder_ids: Dict[str, str] = {}
         self._drive_file_bytes_cache: _BoundedBytesLRU = _BoundedBytesLRU()
         self._drive_api_lock = threading.Lock()
+        self._bg_refresh_lock = threading.Lock()
+        self._bg_refresh_inflight: set = set()
+        self._bg_sku_refresh_inflight: bool = False
         self._catalog_disk_cache_path = Path(tempfile.gettempdir()) / "buena_espero_drive_catalog_cache_v3.json"
+        self._drive_img_disk_cache_dir = Path(tempfile.gettempdir()) / "buena_espero_drive_img_cache_v1"
+        self._sku_disk_cache_path = Path(tempfile.gettempdir()) / "buena_espero_sku_catalog_cache_v1.json"
         self._load_disk_catalog_cache()
         self._sheet_name_datos_general: Optional[str] = None
         self._sheet_name_fotos_norm: Optional[str] = None
         self._sku_catalog_cache: Optional[Dict[str, Dict[str, Any]]] = None
         self._sku_catalog_last_sync: float = 0.0
         self._sku_sync_attempted_at: float = 0.0
-        self._sku_cache_ttl: float = 20.0
+        self._sku_cache_ttl: float = 300.0
         self._pending_products_cache: Optional[List[Dict[str, Any]]] = None
         self._pending_products_last_sync: float = 0.0
-        self._pending_cache_ttl: float = 15.0
+        self._pending_cache_ttl: float = 30.0
         self._init_lock = threading.Lock()
         self._initialized = False
         self._last_init_attempt = 0.0
@@ -1209,8 +1214,64 @@ class SheetsService:
                 return data
         return None
 
+    def _drive_img_disk_path(self, drive_id: str) -> Path:
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(drive_id or "").strip())[:96] or "empty"
+        return self._drive_img_disk_cache_dir / f"{safe}.bin"
+
+    def _read_drive_img_disk_cache(self, drive_id: str) -> Optional[bytes]:
+        try:
+            p = self._drive_img_disk_path(drive_id)
+            if p.is_file():
+                sz = p.stat().st_size
+                if 32 <= sz <= MAX_DRIVE_DOWNLOAD_BYTES:
+                    raw = p.read_bytes()
+                    if raw:
+                        try:
+                            os.utime(p, None)
+                        except Exception:
+                            pass
+                        return raw
+        except Exception:
+            pass
+        return None
+
+    def _write_drive_img_disk_cache(self, drive_id: str, data: bytes) -> None:
+        if not drive_id or not data or len(data) > MAX_DRIVE_DOWNLOAD_BYTES:
+            return
+        try:
+            cache_dir = self._drive_img_disk_cache_dir
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            dest = self._drive_img_disk_path(drive_id)
+            tmp = dest.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(dest)
+            # Evicción LRU ligera si la carpeta excede 220 MB
+            max_disk_bytes = 220 * 1024 * 1024
+            entries = []
+            total_sz = 0
+            for f in cache_dir.iterdir():
+                if f.is_file() and f.suffix == ".bin":
+                    try:
+                        st_info = f.stat()
+                        total_sz += st_info.st_size
+                        entries.append((st_info.st_mtime, st_info.st_size, f))
+                    except Exception:
+                        continue
+            if total_sz > max_disk_bytes:
+                entries.sort(key=lambda x: x[0])
+                for _, fsz, fp in entries:
+                    if total_sz <= int(max_disk_bytes * 0.8):
+                        break
+                    try:
+                        fp.unlink(missing_ok=True)
+                        total_sz -= fsz
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
     def get_drive_file_bytes(self, drive_id: str, raise_on_error: bool = False) -> Optional[bytes]:
-        """Descarga el contenido binario de una imagen directamente desde Google Drive API autenticada (caché LRU acotado en MB)."""
+        """Descarga el contenido binario de una imagen directamente desde Google Drive API autenticada (caché LRU RAM + disco)."""
         from services.observability import classify_error, log_event, observe_call, safe_error_text
 
         if not drive_id:
@@ -1220,6 +1281,10 @@ class SheetsService:
         cached_bytes = self._drive_file_bytes_cache.get(drive_id)
         if cached_bytes:
             return cached_bytes
+        disk_bytes = self._read_drive_img_disk_cache(drive_id)
+        if disk_bytes:
+            self._drive_file_bytes_cache[drive_id] = disk_bytes
+            return disk_bytes
         self.ensure_connected()
         if not self.drive_service:
             if raise_on_error:
@@ -1258,6 +1323,7 @@ class SheetsService:
                             data = fh.getvalue()
                 if data:
                     self._drive_file_bytes_cache[drive_id] = data
+                    self._write_drive_img_disk_cache(drive_id, data)
                     obs["meta"]["bytes"] = len(data)
                 else:
                     obs["status"] = "degraded"
@@ -2010,19 +2076,60 @@ class SheetsService:
             return fallback_id
         return ""
 
+    def _schedule_bg_drive_refresh(
+        self,
+        stale_roots: Dict[str, str],
+        recursive: bool,
+        max_depth: int,
+    ) -> None:
+        """Refresca en segundo plano carpetas vencidas sin bloquear la interfaz en conexiones lentas."""
+        if not stale_roots:
+            return
+        to_fetch: Dict[str, str] = {}
+        with self._bg_refresh_lock:
+            for k, fid in stale_roots.items():
+                sig = f"{fid}:{int(recursive)}:{max_depth}"
+                if sig not in self._bg_refresh_inflight:
+                    self._bg_refresh_inflight.add(sig)
+                    to_fetch[k] = fid
+        if not to_fetch:
+            return
+
+        def _worker() -> None:
+            try:
+                self.get_multiple_drive_folders_files(
+                    to_fetch,
+                    recursive=recursive,
+                    max_depth=max_depth,
+                    ttl=0,
+                    stale_ok=False,
+                )
+            except Exception:
+                pass
+            finally:
+                with self._bg_refresh_lock:
+                    for fid in to_fetch.values():
+                        self._bg_refresh_inflight.discard(f"{fid}:{int(recursive)}:{max_depth}")
+
+        t = threading.Thread(target=_worker, name="bg-drive-catalog-refresh", daemon=True)
+        t.start()
+
     def get_multiple_drive_folders_files(
         self,
         folder_map: Dict[str, str],
         recursive: bool = True,
         max_depth: int = 4,
         ttl: int = 1800,
+        stale_ok: bool = True,
     ) -> Dict[str, List[Dict[str, str]]]:
-        """Escanea múltiples carpetas raíz de Google Drive simultáneamente en un solo BFS por lotes (con soporte a accesos directos)."""
+        """Escanea múltiples carpetas raíz de Google Drive simultáneamente en un solo BFS por lotes (con soporte a accesos directos y stale-while-revalidate)."""
         from services.observability import classify_error, log_event, observe_call, safe_error_text
 
         now = time.time()
+        max_stale_age = 86400.0  # 24h máximo para servir al instante y refrescar en segundo plano
         results: Dict[str, List[Dict[str, str]]] = {}
         pending_roots: Dict[str, str] = {}
+        stale_roots: Dict[str, str] = {}
         cache_hits = 0
 
         for key, fid in folder_map.items():
@@ -2035,15 +2142,22 @@ class SheetsService:
                 for alt_depth in (4, 3, 2):
                     if alt_depth >= max_depth:
                         alt_cached = self._drive_folder_tree_cache.get(f"{fid}:{int(recursive)}:{alt_depth}")
-                        if alt_cached and (now - alt_cached[0]) < ttl:
+                        if alt_cached and (ttl > 0) and ((now - alt_cached[0]) < (max_stale_age if stale_ok else ttl)):
                             cached = alt_cached
                             break
-            if cached and (now - cached[0]) < ttl:
+            if cached and ttl > 0 and (now - cached[0]) < ttl:
                 results[key] = list(cached[1])
+                cache_hits += 1
+            elif cached and stale_ok and ttl > 0 and len(cached[1]) > 0 and (now - cached[0]) < max_stale_age:
+                results[key] = list(cached[1])
+                stale_roots[key] = fid
                 cache_hits += 1
             else:
                 pending_roots[key] = fid
                 results[key] = []
+
+        if stale_roots:
+            self._schedule_bg_drive_refresh(stale_roots, recursive=recursive, max_depth=max_depth)
 
         if not pending_roots:
             log_event(
@@ -2052,7 +2166,7 @@ class SheetsService:
                 operation="get_multiple_drive_folders_files",
                 level="info",
                 status="ok",
-                meta={"roots": len(folder_map), "cache_hits": cache_hits},
+                meta={"roots": len(folder_map), "cache_hits": cache_hits, "bg_refresh": len(stale_roots)},
             )
             return results
 
@@ -2714,33 +2828,65 @@ class SheetsService:
                 return cache[prefix_matches[0]]
         return None
 
+    def _try_hydrate_sku_cache_from_disk(self) -> bool:
+        """Carga al instante el caché de SKUs desde disco (TEMP escribible o respaldo del proyecto) sin bloquear por red."""
+        candidates = [
+            getattr(self, "_sku_disk_cache_path", Path(tempfile.gettempdir()) / "buena_espero_sku_catalog_cache_v1.json"),
+            Path(__file__).resolve().parent.parent / "sku_catalog_cache.json",
+        ]
+        now = time.time()
+        for p in candidates:
+            try:
+                if p.is_file() and (now - p.stat().st_mtime) < 86400.0:
+                    loaded = json.loads(p.read_text(encoding="utf-8"))
+                    if loaded and isinstance(loaded, dict):
+                        self._sku_catalog_cache = loaded
+                        self._sku_catalog_last_sync = p.stat().st_mtime
+                        return True
+            except Exception:
+                continue
+        return False
+
+    def _schedule_bg_sku_refresh(self) -> None:
+        with self._bg_refresh_lock:
+            if self._bg_sku_refresh_inflight:
+                return
+            self._bg_sku_refresh_inflight = True
+
+        def _worker() -> None:
+            try:
+                self._load_sku_catalog_cache()
+            except Exception:
+                pass
+            finally:
+                with self._bg_refresh_lock:
+                    self._bg_sku_refresh_inflight = False
+
+        threading.Thread(target=_worker, name="bg-sku-catalog-refresh", daemon=True).start()
+
     def get_furniture_by_sku(self, sku: str, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
         """
         Busca un producto por SKU en 'DATOS GENERAL' (100% SOLO LECTURA).
-        Se sincroniza automáticamente en vivo con el documento de Google Sheets.
-        Extrae estrictamente:
-        - tipo_mueble (Columna Y, fallback Columna P)
-        - medidas (Frente, Fondo, Alto, Diámetro, Piso-Asiento de Columnas C a G)
-        - nombre (para referencia visual)
-        - fotos_referencia (nombres de fotos en Col AA, AD, AG, AJ si existen)
+        Sirve al instante desde caché RAM/disco y sincroniza en segundo plano para máxima fluidez en internet lento.
         """
         if not sku or not str(sku).strip():
             return None
         sku_clean = str(sku).strip().upper()
 
         now = time.time()
+        if not force_refresh and self._sku_catalog_cache is None:
+            self._try_hydrate_sku_cache_from_disk()
+
         last_sync = getattr(self, "_sku_catalog_last_sync", 0.0)
         last_attempt = getattr(self, "_sku_sync_attempted_at", 0.0)
-        ttl = getattr(self, "_sku_cache_ttl", 20.0)
+        ttl = getattr(self, "_sku_cache_ttl", 300.0)
         cooldown_base = max(last_sync, last_attempt)
-        need_refresh = (
-            force_refresh
-            or self._sku_catalog_cache is None
-            or (now - cooldown_base > ttl)
-        )
+        is_stale = (now - cooldown_base) > ttl
 
-        if need_refresh:
+        if force_refresh or self._sku_catalog_cache is None:
             self._load_sku_catalog_cache()
+        elif is_stale:
+            self._schedule_bg_sku_refresh()
 
         found = self._match_sku_in_cache(sku_clean)
         if found:
@@ -2751,7 +2897,7 @@ class SheetsService:
         now = time.time()
         last_attempt = getattr(self, "_sku_sync_attempted_at", 0.0)
         last_sync = getattr(self, "_sku_catalog_last_sync", 0.0)
-        if not need_refresh and (now - max(last_sync, last_attempt) > 30.0):
+        if (not force_refresh) and (now - max(last_sync, last_attempt) > 30.0):
             self._load_sku_catalog_cache()
             return self._match_sku_in_cache(sku_clean)
 
@@ -2763,6 +2909,11 @@ class SheetsService:
 
         self._sku_sync_attempted_at = time.time()
         self.ensure_connected()
+        temp_disk_cache = getattr(
+            self,
+            "_sku_disk_cache_path",
+            Path(tempfile.gettempdir()) / "buena_espero_sku_catalog_cache_v1.json",
+        )
         disk_cache = Path(__file__).resolve().parent.parent / "sku_catalog_cache.json"
 
         # 1. INTENTAR SIEMPRE EN VIVO CON GOOGLE SHEETS
@@ -2826,11 +2977,12 @@ class SheetsService:
                     self._sku_catalog_last_sync = time.time()
                     obs["meta"]["source"] = "sheets_live"
                     obs["meta"]["sku_count"] = len(live_cache)
-                    try:
-                        with open(disk_cache, "w", encoding="utf-8") as cf:
-                            json.dump(live_cache, cf, ensure_ascii=False, indent=2)
-                    except Exception:
-                        pass
+                    serialized = json.dumps(live_cache, ensure_ascii=False)
+                    for target_p in (temp_disk_cache, disk_cache):
+                        try:
+                            target_p.write_text(serialized, encoding="utf-8")
+                        except Exception:
+                            pass
                 return
             except Exception as e:
                 log_event(
@@ -2844,6 +2996,8 @@ class SheetsService:
                 )
 
         # 2. FALLBACK A DISCO SI NO HAY CONEXIÓN A INTERNET O FALLÓ LA API
+        if temp_disk_cache.exists():
+            disk_cache = temp_disk_cache
         if disk_cache.exists():
             try:
                 import json

@@ -226,6 +226,70 @@ class TestV1_2AndCommentIntegrator(unittest.TestCase):
         self.assertIn("on_change=_on_pop_cat_change_v6", v6_src)
         self.assertIn("on_change=_on_pop_pick_change_v6", v6_src)
 
+    def test_slow_internet_caches_and_fast_vision_compression(self) -> None:
+        import tempfile
+        import time
+        from services.ai_prompt_service_v1_2 import AIPromptServiceV1_2, _prepare_fast_vision_bytes
+        from services.sheets_service import SheetsService
+
+        # 1) Compresión rápida para subida visual (foto grande -> JPEG ligero < 120 KB)
+        big_buf = io.BytesIO()
+        img = Image.new("RGB", (2200, 2200), (140, 120, 100))
+        img.save(big_buf, format="PNG")
+        raw_png = big_buf.getvalue()
+        # Si el PNG sólido es pequeño, crear ruido ligero para superar 95 KB
+        if len(raw_png) <= 95_000:
+            import random
+            rng = random.Random(42)
+            px = bytes(rng.getrandbits(8) for _ in range(1200 * 1200 * 3))
+            img = Image.frombytes("RGB", (1200, 1200), px)
+            big_buf = io.BytesIO()
+            img.save(big_buf, format="PNG")
+            raw_png = big_buf.getvalue()
+        fast = _prepare_fast_vision_bytes(raw_png, max_side=768, quality=80)
+        self.assertLess(len(fast), len(raw_png), "La copia para análisis visual debe pesar mucho menos")
+
+        # 2) Caché SHA-256 en AIPromptServiceV1_2 evita re-analizar la misma imagen
+        with tempfile.TemporaryDirectory() as td:
+            svc_v12 = AIPromptServiceV1_2()
+            svc_v12._vision_cache_path = Path(td) / "v12_vision.json"
+            svc_v12._vision_cache.clear()
+            calls = {"n": 0}
+
+            def fake_analyze(b: bytes, lbl: str):
+                calls["n"] += 1
+                return {"furniture_item": lbl, "camera_angle": "3/4"}
+
+            r1 = svc_v12._get_cached_or_analyze("furn", b"fake-img-bytes-123", "SOFA_TEST", fake_analyze, {})
+            r2 = svc_v12._get_cached_or_analyze("furn", b"fake-img-bytes-123", "SOFA_TEST", fake_analyze, {})
+            self.assertEqual(r1["furniture_item"], "SOFA_TEST")
+            self.assertEqual(r2["furniture_item"], "SOFA_TEST")
+            self.assertEqual(calls["n"], 1, "El segundo análisis de la misma foto debe salir de caché al instante")
+
+            # 3) Caché en disco de fotos de Drive en SheetsService
+            ss = SheetsService.__new__(SheetsService)
+            ss._drive_file_bytes_cache = {}
+            ss._drive_img_disk_cache_dir = Path(td) / "drive_imgs"
+            payload = b"JFIF_FAKE_IMAGE_DATA_" * 10
+            ss._write_drive_img_disk_cache("drv_fast_001", payload)
+            ss.ensure_connected = lambda: False
+            ss.drive_service = None
+            got = ss.get_drive_file_bytes("drv_fast_001")
+            self.assertEqual(got, payload, "La foto debe cargarse desde disco sin conexión a internet")
+
+            # 4) Stale-while-revalidate en get_multiple_drive_folders_files devuelve caché vencido (<24h) al instante
+            import threading
+            ss._drive_folder_tree_cache = {
+                "FID_TEST:1:4": (time.time() - 3600.0, [{"id": "f1", "name": "SILLA_1"}])
+            }
+            ss._bg_refresh_lock = threading.Lock()
+            ss._bg_refresh_inflight = set()
+            bg_called = {"n": 0}
+            ss._schedule_bg_drive_refresh = lambda stale, recursive, max_depth: bg_called.__setitem__("n", len(stale))
+            out = ss.get_multiple_drive_folders_files({"RENDER": "FID_TEST"}, recursive=True, max_depth=4, ttl=1800, stale_ok=True)
+            self.assertEqual(len(out["RENDER"]), 1, "Debe devolver caché al instante en lugar de bloquear")
+            self.assertEqual(bg_called["n"], 1, "Debe programar refresco en segundo plano")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -191,7 +191,7 @@ def _merge_telas_lists(*lists: List[Dict[str, str]]) -> List[Dict[str, str]]:
     return merged
 
 
-@st.cache_data(ttl=60, max_entries=4, show_spinner=False)
+@st.cache_data(ttl=1800, max_entries=4, show_spinner=False)
 def cargar_muebles_v7(folder_key: str = "ALL", refresh_tick: int = 0) -> List[Dict[str, str]]:
     """Carga muebles de las carpetas configuradas (RENDER, Cotización, SM S Mueblería)."""
     _ = refresh_tick
@@ -209,7 +209,8 @@ def cargar_muebles_v7(folder_key: str = "ALL", refresh_tick: int = 0) -> List[Di
                 folder_map,
                 recursive=True,
                 max_depth=4,
-                ttl=60,
+                ttl=1800,
+                stale_ok=True,
             )
     except Exception:
         drive_batches = {}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
@@ -432,17 +433,21 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 else:
                     furn_display = sku_code or (m_names[0].rsplit(".", 1)[0] if m_names else "Mueble")
                     with st.spinner("🧪 Generando prompts V1.2 (2048×2048)…"):
-                        ma = ai_prompt_service_v1_2.analyze_furniture_image(m_bytes[0], furn_display)
-                        fa = (
-                            ai_prompt_service_v1_2.analyze_fabric_swatch(fab_bytes_list[0], fab_names[0])
-                            if fab_bytes_list
-                            else None
-                        )
-                        wa = (
-                            ai_prompt_service_v1_2.analyze_wood_swatch(wood_bytes_list[0], wood_names[0])
-                            if wood_bytes_list
-                            else None
-                        )
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                            fut_ma = ex.submit(ai_prompt_service_v1_2.analyze_furniture_image, m_bytes[0], furn_display)
+                            fut_fa = (
+                                ex.submit(ai_prompt_service_v1_2.analyze_fabric_swatch, fab_bytes_list[0], fab_names[0])
+                                if fab_bytes_list
+                                else None
+                            )
+                            fut_wa = (
+                                ex.submit(ai_prompt_service_v1_2.analyze_wood_swatch, wood_bytes_list[0], wood_names[0])
+                                if wood_bytes_list
+                                else None
+                            )
+                            ma = fut_ma.result()
+                            fa = fut_fa.result() if fut_fa is not None else None
+                            wa = fut_wa.result() if fut_wa is not None else None
                         if btn_34_clicked:
                             res = ai_prompt_service_v1_2.build_34_derecha_2048_prompts(
                                 furniture_name=furn_display,
