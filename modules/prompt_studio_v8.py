@@ -214,22 +214,32 @@ def _resolve_furniture_drive_id(folder_key: str) -> str:
 def _merge_telas_lists(*lists: List[Dict[str, str]]) -> List[Dict[str, str]]:
     merged: List[Dict[str, str]] = []
     seen_ids = set()
-    seen_names = set()
+    by_name: Dict[str, Dict[str, str]] = {}
     for lst in lists:
         for item in lst or []:
             if not isinstance(item, dict):
                 continue
             fid = str(item.get("id") or "").strip()
-            nm_key = str(item.get("name") or "").strip().upper()
+            raw_name = str(item.get("name") or "").strip()
+            nm_key = raw_name.upper()
             if fid and fid in seen_ids:
                 continue
-            if not fid and nm_key in seen_names:
+            if nm_key and nm_key in by_name:
+                existing = by_name[nm_key]
+                if fid and not existing.get("id"):
+                    existing["id"] = fid
+                    seen_ids.add(fid)
+                if item.get("local_path") and not existing.get("local_path"):
+                    existing["local_path"] = item["local_path"]
                 continue
+            if not nm_key and not fid:
+                continue
+            item_copy = dict(item)
             if fid:
                 seen_ids.add(fid)
             if nm_key:
-                seen_names.add(nm_key)
-            merged.append(item)
+                by_name[nm_key] = item_copy
+            merged.append(item_copy)
     return merged
 
 
@@ -237,11 +247,6 @@ _LOCAL_TELAS_REL_PATHS: Tuple[str, ...] = (
     r"Unidades compartidas\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\TELAS",
     r"Shared drives\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\TELAS",
     r"Mi unidad\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS\TELAS",
-    r"Unidades compartidas\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS",
-    r"Shared drives\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS",
-    r"Mi unidad\CREATA muebles contenidos\Agencia BWE\Catálogo CREATA muebles\Material CREATA muebles\fotos odoo\FOTOS TELAS",
-    r"Mi unidad\DOC ANIPA\Provedores k\COPIA_TRABAJO\FOTOS ODO\FOTOS TELAS",
-    r"Mi unidad\DOC ANIPA\Provedores k\COPIA_TRABAJO\TELAS",
 )
 
 _LOCAL_MADERAS_REL_PATHS: Tuple[str, ...] = (
@@ -308,8 +313,8 @@ def cargar_todo_catalogo_v8(
     refresh_tick: int = 0,
 ) -> Tuple[List[Dict[str, str]], List[Dict[str, str]], List[Dict[str, str]]]:
     """
-    Carga muebles (RENDER, SUBIR, Cotización, SM S Mueblería), telas (TELAS + FOTOS TELAS)
-    y maderas en paralelo con ThreadPoolExecutor y un único pase BFS multi-raíz en Google Drive.
+    Carga muebles (RENDER, SUBIR, Cotización, SM S Mueblería), telas (carpeta oficial TELAS)
+    y maderas (carpeta oficial MADERAS) en paralelo con ThreadPoolExecutor y un único pase BFS multi-raíz en Google Drive.
     """
     _ = refresh_tick
     f_keys = ["RENDER", "SUBIR", "COTIZACION", "SM_MUEBLERIA"]
@@ -334,7 +339,6 @@ def cargar_todo_catalogo_v8(
                 "COTIZACION": _resolve_furniture_drive_id("COTIZACION"),
                 "SM_MUEBLERIA": _resolve_furniture_drive_id("SM_MUEBLERIA"),
                 "TELAS": FOLDER_TELAS_DRIVE_ID,
-                "TELAS_ODOO": FOLDER_TELAS_ODOO_DRIVE_ID,
                 "MADERAS": FOLDER_MADERAS_DRIVE_ID,
             }
             drive_batches = sheets_service.get_multiple_drive_folders_files(
@@ -362,20 +366,15 @@ def cargar_todo_catalogo_v8(
             all_muebles.append(item_copy)
 
     all_telas = _merge_telas_lists(
-        local_telas,
         drive_batches.get("TELAS", []),
-        drive_batches.get("TELAS_ODOO", []),
+        local_telas,
     )
-    seen_wood = {str(m.get("name") or "").strip().upper() for m in local_maderas}
-    all_maderas = list(local_maderas)
-    for m in (*local_drive_maderas, *drive_batches.get("MADERAS", [])):
-        m_name = str(m.get("name") or "").strip() if isinstance(m, dict) else ""
-        if not m_name or m_name.upper() in seen_wood:
-            continue
-        seen_wood.add(m_name.upper())
-        m_copy = dict(m)
-        m_copy["name"] = m_name
-        all_maderas.append(m_copy)
+    drive_maderas = drive_batches.get("MADERAS", [])
+    all_maderas = _merge_telas_lists(
+        drive_maderas,
+        local_drive_maderas,
+        [] if (drive_maderas or local_drive_maderas) else local_maderas,
+    )
     return all_muebles, all_telas, all_maderas
 
 
