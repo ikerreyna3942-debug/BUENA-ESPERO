@@ -109,6 +109,29 @@ class TestDesktopPackagingAndPhotos(unittest.TestCase):
         self.assertIn("drive.google.com/thumbnail?id=", html_drive)
         self.assertIn("drive.google.com/uc?export=view&id=", html_drive)
 
+    def test_apple_ios_pwa_and_touch_ergonomics(self) -> None:
+        main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("apple-mobile-web-app-capable", main_src)
+        self.assertIn("apple-mobile-web-app-status-bar-style", main_src)
+        self.assertIn("--buena-kb-inset", main_src)
+        self.assertIn("visualViewport", main_src)
+        self.assertIn("100dvh", main_src)
+        self.assertIn("safe-area-inset-top", main_src)
+        self.assertIn("max(16px, 1rem)", main_src)
+        self.assertIn("touch-action: manipulation", main_src)
+        self.assertIn("user-select: text", main_src)
+
+        ui_src = (REPO_ROOT / "modules" / "ui_helpers.py").read_text(encoding="utf-8")
+        self.assertIn("(hover: hover) and (pointer: fine)", ui_src)
+        self.assertIn("(pointer: coarse)", ui_src)
+        self.assertIn("setSelectionRange", ui_src)
+
+        mobile_html = (REPO_ROOT / "android-app" / "www" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("100dvh", mobile_html)
+        self.assertIn("apple-mobile-web-app-capable", mobile_html)
+        self.assertIn("safe-area-inset-top", mobile_html)
+
 
 if __name__ == "__main__":
     unittest.main()
+

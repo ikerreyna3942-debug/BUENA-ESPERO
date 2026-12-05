@@ -120,7 +120,7 @@ except Exception:
 
 
 def get_zoom_lock_html() -> str:
-    """Devuelve script compacto para bloquear pinch/wheel/keyboard zoom en Android, iOS y PC sin duplicar listeners."""
+    """Devuelve script compacto para bloquear pinch/wheel/keyboard zoom, inyectar metaetiquetas Apple PWA y cuidar el teclado virtual iOS."""
     return """
     <script>
     (function() {
@@ -145,6 +145,25 @@ def get_zoom_lock_html() -> str:
                     doc.head.appendChild(meta);
                 }
                 meta.setAttribute("content", vpContent);
+
+                var appleMetas = [
+                    ["mobile-web-app-capable", "yes"],
+                    ["apple-mobile-web-app-capable", "yes"],
+                    ["apple-mobile-web-app-status-bar-style", "black-translucent"],
+                    ["apple-mobile-web-app-title", "Estudio IA"],
+                    ["theme-color", "#1E293B"]
+                ];
+                for (var mIdx = 0; mIdx < appleMetas.length; mIdx++) {
+                    var mName = appleMetas[mIdx][0];
+                    var mVal = appleMetas[mIdx][1];
+                    var mEl = doc.querySelector('meta[name="' + mName + '"]');
+                    if (!mEl) {
+                        mEl = doc.createElement("meta");
+                        mEl.setAttribute("name", mName);
+                        doc.head.appendChild(mEl);
+                    }
+                    mEl.setAttribute("content", mVal);
+                }
             }
             var prevent = function(ev) {
                 if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
@@ -173,6 +192,30 @@ def get_zoom_lock_html() -> str:
                     }
                 }
             }, { passive: false });
+
+            // Control de teclado virtual en iPhone/iPad (visualViewport) para mantener visible el campo activo
+            var syncKb = function() {
+                try {
+                    var vv = win.visualViewport;
+                    if (!vv || !doc || !doc.documentElement) return;
+                    var raw = (win.innerHeight || 0) - vv.height - (vv.offsetTop || 0);
+                    var inset = raw > 90 ? Math.round(raw) : 0;
+                    doc.documentElement.style.setProperty("--buena-kb-inset", inset + "px");
+                    var act = doc.activeElement;
+                    if (inset > 0 && act && /^(INPUT|TEXTAREA|SELECT)$/.test(act.tagName || "") && typeof act.scrollIntoView === "function") {
+                        var r = act.getBoundingClientRect();
+                        if (r.bottom > vv.offsetTop + vv.height - 14) {
+                            act.scrollIntoView({ block: "center", behavior: "smooth" });
+                        }
+                    }
+                } catch (ek) {}
+            };
+            if (win.visualViewport && typeof win.visualViewport.addEventListener === "function") {
+                win.visualViewport.addEventListener("resize", syncKb, { passive: true });
+                win.visualViewport.addEventListener("scroll", syncKb, { passive: true });
+            }
+            doc.addEventListener("focusin", function() { setTimeout(syncKb, 180); }, true);
+            doc.addEventListener("focusout", function() { setTimeout(syncKb, 120); }, true);
         } catch (err) {}
     })();
     </script>
@@ -184,9 +227,19 @@ def main():
         """
         <style>
         html, body, .stApp {
+            min-height: 100vh;
+            min-height: 100dvh;
             touch-action: pan-x pan-y !important;
             -webkit-text-size-adjust: 100% !important;
             text-size-adjust: 100% !important;
+        }
+        button, a, [role="button"], .stButton > button, .stDownloadButton > button {
+            touch-action: manipulation !important;
+            -webkit-tap-highlight-color: transparent !important;
+        }
+        input, textarea, select, [contenteditable="true"] {
+            user-select: text !important;
+            -webkit-user-select: text !important;
         }
         section[data-testid="stSidebar"],
         div[data-testid="collapsedControl"],
@@ -204,7 +257,7 @@ def main():
         }
         .block-container {
             max-width: 100% !important;
-            padding: 0.35rem 0.55rem 0.5rem 0.55rem !important;
+            padding: calc(0.35rem + env(safe-area-inset-top, 0px)) calc(0.55rem + env(safe-area-inset-right, 0px)) calc(0.5rem + env(safe-area-inset-bottom, 0px) + var(--buena-kb-inset, 0px)) calc(0.55rem + env(safe-area-inset-left, 0px)) !important;
         }
         .top-nav-links {
             display: flex;
@@ -282,11 +335,17 @@ def main():
             div[data-baseweb="textarea"] textarea,
             div[data-baseweb="select"] input {
                 font-size: 16px !important;
+                font-size: max(16px, 1rem) !important;
+            }
+            div[data-baseweb="select"] > div,
+            div[data-baseweb="input"] > div {
+                min-height: 36px !important;
+                height: auto !important;
             }
         }
         @media (max-width: 640px) {
             .block-container {
-                padding: 0.3rem 0.32rem 0.45rem 0.32rem !important;
+                padding: calc(0.3rem + env(safe-area-inset-top, 0px)) calc(0.32rem + env(safe-area-inset-right, 0px)) calc(0.45rem + env(safe-area-inset-bottom, 0px) + var(--buena-kb-inset, 0px)) calc(0.32rem + env(safe-area-inset-left, 0px)) !important;
             }
             .top-nav-links {
                 justify-content: flex-start !important;

@@ -181,6 +181,21 @@ section[data-testid="stFileUploaderDropzone"] span[data-testid="stMarkdownContai
 div[data-testid="stFileUploaderDropzoneInstructions"] {
     display: none !important;
 }
+@media (pointer: coarse), (hover: none) and (max-width: 1024px) {
+    input,
+    textarea,
+    select,
+    div[data-baseweb="input"] input,
+    div[data-baseweb="textarea"] textarea,
+    div[data-baseweb="select"] input {
+        font-size: 16px !important;
+    }
+    div[data-baseweb="select"] > div,
+    div[data-baseweb="input"] > div {
+        min-height: 36px !important;
+        height: auto !important;
+    }
+}
 @media (max-width: 640px) {
     .stButton > button,
     .stDownloadButton > button,

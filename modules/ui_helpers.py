@@ -228,10 +228,14 @@ def render_copy_button(
         function fallbackCopy(val) {{
             var ta = document.createElement("textarea");
             ta.value = val;
+            ta.readOnly = false;
             ta.style.position = "fixed";
             ta.style.opacity = "0";
+            ta.style.fontSize = "16px";
             document.body.appendChild(ta);
+            ta.focus();
             ta.select();
+            try {{ ta.setSelectionRange(0, val.length); }} catch (es) {{}}
             try {{ document.execCommand("copy"); showOk(); }} catch (e) {{}}
             document.body.removeChild(ta);
         }}
@@ -243,23 +247,30 @@ def render_copy_button(
 
 
 def inject_drag_only_uploader_guard() -> None:
-    """Oculta el botón de explorador de archivos y bloquea clics en file_uploader manteniendo 100% Drag & Drop."""
+    """En escritorio mantiene 100% Drag & Drop sin abrir explorador; en iPhone/iPad/móvil táctil permite tocar para elegir fotos."""
     st.markdown(
         """
         <style>
-        section[data-testid="stFileUploaderDropzone"] button,
-        section[data-testid="stFileUploaderDropzone"] [data-testid="stBaseButton-secondary"] {
-            display: none !important;
+        @media (hover: hover) and (pointer: fine) {
+            section[data-testid="stFileUploaderDropzone"] button,
+            section[data-testid="stFileUploaderDropzone"] [data-testid="stBaseButton-secondary"] {
+                display: none !important;
+            }
+            section[data-testid="stFileUploaderDropzone"]::after {
+                content: "⬇ Arrastra aquí";
+                font-size: 10.5px;
+                font-weight: 600;
+                color: #94a3b8;
+                display: block;
+                text-align: center;
+                width: 100%;
+                pointer-events: none;
+            }
         }
-        section[data-testid="stFileUploaderDropzone"]::after {
-            content: "⬇ Arrastra aquí";
-            font-size: 10.5px;
-            font-weight: 600;
-            color: #94a3b8;
-            display: block;
-            text-align: center;
-            width: 100%;
-            pointer-events: none;
+        @media (pointer: coarse), (hover: none) {
+            section[data-testid="stFileUploaderDropzone"] {
+                touch-action: manipulation !important;
+            }
         }
         </style>
         """,
@@ -275,6 +286,12 @@ def inject_drag_only_uploader_guard() -> None:
                 if (win.__buenaDragOnlyGuard) return;
                 win.__buenaDragOnlyGuard = true;
                 win.document.addEventListener("click", function(ev) {
+                    try {
+                        // Permitir selección táctil nativa (Fototeca / Cámara / Archivos) en iPhone, iPad y Android
+                        var isCoarse = (win.matchMedia && win.matchMedia("(pointer: coarse)").matches) ||
+                            ((win.navigator && win.navigator.maxTouchPoints > 0) && !(win.matchMedia && win.matchMedia("(pointer: fine)").matches));
+                        if (isCoarse) return;
+                    } catch (em) {}
                     var t = ev && ev.target;
                     if (!t || typeof t.closest !== "function") return;
                     var dz = t.closest('section[data-testid="stFileUploaderDropzone"]');
