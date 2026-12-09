@@ -195,7 +195,7 @@ class AIPromptServiceV1_2:
             "furn",
             image_bytes,
             furniture_name,
-            _v1_service.analyze_furniture_image,
+            lambda raw_b, _lbl: _v1_service.analyze_furniture_for_enhancement([raw_b]),
             {
                 "furniture_item": furniture_name or "furniture piece",
                 "camera_angle": "the exact same camera angle as the original photo",
@@ -210,7 +210,7 @@ class AIPromptServiceV1_2:
             "fab",
             image_bytes,
             fabric_name,
-            _v1_service.analyze_fabric_swatch,
+            lambda raw_b, _lbl: _v1_service.analyze_material(raw_b, material_type="fabric swatch"),
             {
                 "name": fabric_name or "selected fabric",
                 "color_description": "exact true-to-life color from the fabric sample",
@@ -223,7 +223,7 @@ class AIPromptServiceV1_2:
             "wood",
             image_bytes,
             wood_name,
-            _v1_service.analyze_wood_swatch,
+            lambda raw_b, _lbl: _v1_service.analyze_material(raw_b, material_type="wood swatch"),
             {
                 "name": wood_name or "selected wood",
                 "color_description": "exact natural wood tone from the wood sample",

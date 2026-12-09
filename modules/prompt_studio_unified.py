@@ -19,6 +19,8 @@ from modules.prompt_studio_v8 import (
 )
 from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (
+    apply_integrated_prompt_fields,
+    fetch_alta_fotos_images,
     inject_drag_only_uploader_guard,
     integrate_user_comment_into_prompt,
     render_copy_button,
@@ -50,6 +52,8 @@ def _clear_v6_form() -> None:
         "uni_notas_",
         "uni_picked_",
         "uni_apply_pick_",
+        "uni_ign_up_",
+        "uni_cur_up_sig_",
         "uni_pop_",
         "uni_txt_",
         "uni_cp_",
@@ -61,6 +65,8 @@ def _clear_v6_form() -> None:
         "sku_data_uni",
         "sku_err_uni",
         "sku_last_loaded_uni",
+        "sku_loaded_data_uni",
+        "sku_last_searched_uni",
     )
     for k in list(st.session_state.keys()):
         if k.startswith(prefixes) or k in ("uni_result", "last_studio_result"):
@@ -78,7 +84,14 @@ def _select_catalog_item_v6(
 ) -> Tuple[List[bytes], List[str], str]:
     sel_key = f"uni_sb_{kind}_{ck}"
     up_key = f"uni_up_{kind}_{ck}"
-    names = [str(it.get("name") or "").strip() for it in items if str(it.get("name") or "").strip()]
+    items_eff: List[Dict[str, Any]] = list(items)
+    picked_item = st.session_state.get(f"uni_picked_item_{kind}_{ck}")
+    if isinstance(picked_item, dict) and str(picked_item.get("name") or "").strip():
+        p_nm = str(picked_item.get("name") or "").strip()
+        if not any(str(it.get("name") or "").strip() == p_nm for it in items_eff):
+            items_eff = [picked_item] + items_eff
+
+    names = [str(it.get("name") or "").strip() for it in items_eff if str(it.get("name") or "").strip()]
     placeholder_opt = f"{label_icon} ({len(names)})"
     options = [placeholder_opt] + names
 
@@ -103,10 +116,15 @@ def _select_catalog_item_v6(
 
     up_bytes, up_names = _read_files(uploaded)
     if up_bytes:
-        return up_bytes, up_names, "Upload"
+        up_sig = "|".join(f"{n}:{len(b)}" for n, b in zip(up_names, up_bytes))
+        st.session_state[f"uni_cur_up_sig_{kind}_{ck}"] = up_sig
+        if up_sig != st.session_state.get(f"uni_ign_up_{kind}_{ck}"):
+            return up_bytes, up_names, "Upload"
+    else:
+        st.session_state[f"uni_cur_up_sig_{kind}_{ck}"] = ""
 
     if chosen and chosen != placeholder_opt:
-        match = next((it for it in items if str(it.get("name") or "").strip() == chosen), None)
+        match = next((it for it in items_eff if str(it.get("name") or "").strip() == chosen), None)
         if match:
             raw = _load_catalog_item_bytes(match)
             if raw:
@@ -164,7 +182,7 @@ def _build_zip(res, mueble_name):
     return buf.getvalue()
 
 
-_V6_POP_CAT_OPTIONS = ("🛋️ Muebles", "🧵 Telas", "🪵 Maderas", "🔄 Actualizar Drive")
+_V6_POP_CAT_OPTIONS = ("🛋️ Muebles", "🚀 Alta de Fotos", "🧵 Telas", "🪵 Maderas", "🔄 Actualizar Drive")
 _V6_POP_PICK_PLACEHOLDER = "➕ Seleccionar resultado…"
 
 
@@ -185,6 +203,12 @@ def _on_pop_pick_change_v6(ck: int, target_kind: str) -> None:
     chosen = st.session_state.get(pick_key)
     if chosen and chosen != _V6_POP_PICK_PLACEHOLDER:
         st.session_state[f"uni_apply_pick_{target_kind}_{ck}"] = chosen
+        pop_map = st.session_state.get(f"uni_pop_item_map_{ck}") or {}
+        if chosen in pop_map:
+            st.session_state[f"uni_picked_item_{target_kind}_{ck}"] = dict(pop_map[chosen])
+        cur_sig = st.session_state.get(f"uni_cur_up_sig_{target_kind}_{ck}")
+        if cur_sig:
+            st.session_state[f"uni_ign_up_{target_kind}_{ck}"] = cur_sig
         st.session_state[pick_key] = _V6_POP_PICK_PLACEHOLDER
 
 
@@ -192,6 +216,15 @@ def render_prompt_studio_unified():
     if "clear_key_uni" not in st.session_state:
         st.session_state.clear_key_uni = 0
     ck = int(st.session_state.clear_key_uni)
+    pending_photo = st.session_state.pop("_pending_prompt_photo", None)
+    if isinstance(pending_photo, dict) and (pending_photo.get("id") or pending_photo.get("bytes")):
+        p_kind = pending_photo.get("kind") if pending_photo.get("kind") in ("mueble", "fabric", "wood") else "mueble"
+        p_name = str(pending_photo.get("name") or pending_photo.get("filename") or "Foto").strip()
+        st.session_state[f"uni_picked_item_{p_kind}_{ck}"] = dict(pending_photo)
+        st.session_state[f"uni_apply_pick_{p_kind}_{ck}"] = p_name
+        cur_sig = st.session_state.get(f"uni_cur_up_sig_{p_kind}_{ck}")
+        if cur_sig:
+            st.session_state[f"uni_ign_up_{p_kind}_{ck}"] = cur_sig
     if st.session_state.pop("_uni_reset_sku_widgets", False):
         st.session_state["sku_input_uni"] = ""
         st.session_state["field_tipo_uni"] = ""
@@ -382,14 +415,20 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         pool, target_kind = all_telas_cat, "fabric"
                     elif p_cat == "🪵 Maderas":
                         pool, target_kind = all_maderas_cat, "wood"
+                    elif p_cat == "🚀 Alta de Fotos":
+                        pool, target_kind = fetch_alta_fotos_images(), "mueble"
                     else:
                         pool, target_kind = all_muebles_cat, "mueble"
-                    matches = [
-                        str(x.get("name") or "").strip()
-                        for x in pool
-                        if str(x.get("name") or "").strip()
-                        and (not q_txt or q_txt in str(x.get("name") or "").upper())
-                    ][:60]
+                    item_map_v6: Dict[str, Dict[str, Any]] = {}
+                    matches: List[str] = []
+                    for x in pool:
+                        nm_x = str(x.get("name") or "").strip()
+                        if nm_x and (not q_txt or q_txt in nm_x.upper()) and nm_x not in item_map_v6:
+                            item_map_v6[nm_x] = x
+                            matches.append(nm_x)
+                            if len(matches) >= 60:
+                                break
+                    st.session_state[f"uni_pop_item_map_{ck}"] = item_map_v6
                     pick_opts = [_V6_POP_PICK_PLACEHOLDER] + matches
                     pick_key = f"uni_pop_pick_{ck}"
                     if st.session_state.get(pick_key) not in pick_opts:
@@ -556,6 +595,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     )
                 with h_alta:
                     if st.button("🚀 Subir", use_container_width=True, key=f"uni_goto_alta_{ck}_{gen_id}"):
+                        st.session_state["v7_last_photo_stem"] = str(res.get("mueble_name") or "").strip()
                         st.session_state["_pending_active_app"] = "🚀 Alta de Fotos"
                         st.rerun()
 
@@ -565,22 +605,18 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 copy_photos_v6: List[Tuple[str, bytes]] = [(n, b) for n, b, _ in thumbs]
                 items = res["items"]
                 for _it in items:
-                    if isinstance(_it, dict):
-                        for _pk in ("google_ai_studio", "chatgpt_dalle3"):
-                            if _it.get(_pk):
-                                _it[_pk] = integrate_user_comment_into_prompt(
-                                    _it[_pk],
-                                    user_comment=notas.strip(),
-                                    reference_names=ref_names_v6,
-                                )
-                if res.get("master_ais"):
-                    res["master_ais"] = integrate_user_comment_into_prompt(
-                        res["master_ais"], user_comment=notas.strip(), reference_names=ref_names_v6
+                    apply_integrated_prompt_fields(
+                        _it,
+                        ("google_ai_studio", "chatgpt_dalle3"),
+                        user_comment=notas.strip(),
+                        reference_names=ref_names_v6,
                     )
-                if res.get("master_dal"):
-                    res["master_dal"] = integrate_user_comment_into_prompt(
-                        res["master_dal"], user_comment=notas.strip(), reference_names=ref_names_v6
-                    )
+                apply_integrated_prompt_fields(
+                    res,
+                    ("master_ais", "master_dal"),
+                    user_comment=notas.strip(),
+                    reference_names=ref_names_v6,
+                )
 
                 if len(items) > 1:
                     tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])

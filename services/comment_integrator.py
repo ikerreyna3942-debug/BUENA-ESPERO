@@ -210,11 +210,11 @@ def _try_gemini_rewrite(prompt_text: str, user_comment: str) -> Optional[str]:
     if not api_key:
         return None
     try:
-        from services.gemini_runtime import create_genai_client, generate_content_with_resilience
+        from services.gemini_runtime import build_genai_client, call_gemini_fast
     except Exception:
         return None
 
-    client = create_genai_client(api_key)
+    client = build_genai_client(api_key, timeout_ms=10_000)
     if client is None:
         return None
 
@@ -238,13 +238,12 @@ def _try_gemini_rewrite(prompt_text: str, user_comment: str) -> Optional[str]:
     )
 
     try:
-        res = generate_content_with_resilience(
-            client=client,
-            contents=[system_prompt, user_payload],
-            models=("gemini-2.5-flash", "gemini-2.0-flash"),
-            operation="integrate_user_comment",
-            max_attempts=1,
-            timeout_sec=10.0,
+        res = call_gemini_fast(
+            client,
+            [system_prompt, user_payload],
+            api_key=api_key,
+            max_wall_seconds=10.0,
+            timeout_ms=10_000,
         )
         text = ""
         if isinstance(res, dict):

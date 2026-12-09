@@ -10,6 +10,8 @@ import streamlit as st
 
 from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (
+    apply_integrated_prompt_fields,
+    fetch_alta_fotos_images,
     load_drive_file_cached,
     make_thumbnail_bytes,
     prepare_exact_copy_image_bytes,
@@ -337,9 +339,11 @@ def _read_files(files: Any) -> Tuple[List[bytes], List[str]]:
     return data, names
 
 
-def _load_catalog_item_bytes(item: Dict[str, str]) -> Optional[bytes]:
+def _load_catalog_item_bytes(item: Dict[str, Any]) -> Optional[bytes]:
     if not item:
         return None
+    if item.get("bytes"):
+        return bytes(item["bytes"])
     if item.get("local_path") and os.path.exists(item["local_path"]):
         try:
             return Path(item["local_path"]).read_bytes()
@@ -835,6 +839,7 @@ def _render_floating_photo_menu(
                     "🛋️ RENDER",
                     "💰 Cotización",
                     "🏪 SM S Mueblería",
+                    "🚀 Alta de Fotos",
                     "🧵 Telas",
                     "🪵 Maderas",
                 ],
@@ -868,6 +873,10 @@ def _render_floating_photo_menu(
                 item_m["source"] = src
                 item_m["badge"] = f"🛋️ {src}"
                 pool.append(item_m)
+        if cat_filter == "🚀 Alta de Fotos":
+            for af in fetch_alta_fotos_images():
+                total_in_cat += 1
+                pool.append(dict(af))
         if cat_filter in ("📁 Todas", "🧵 Telas"):
             for t in all_telas:
                 total_in_cat += 1
@@ -1204,6 +1213,10 @@ def render_prompt_studio_v7() -> None:
     if "clear_key_v7" not in st.session_state:
         st.session_state.clear_key_v7 = 0
     ck = st.session_state.clear_key_v7
+    pending_photo = st.session_state.pop("_pending_prompt_photo", None)
+    if isinstance(pending_photo, dict) and (pending_photo.get("id") or pending_photo.get("bytes")):
+        p_kind = pending_photo.get("kind") if pending_photo.get("kind") in ("mueble", "fabric", "wood") else "mueble"
+        _pick_catalog_photo_cb(ck, p_kind, pending_photo)
     inject_drag_only_uploader_guard()
 
     st.markdown(
@@ -1849,23 +1862,26 @@ div[data-baseweb="popover"] > div {
                         label_visibility="collapsed",
                     )
                     if ext_up:
-                        fmt_img = ai_prompt_service_v7.format_image_2054_white(ext_up.getvalue(), target_px=2054)
-                        st.download_button(
-                            f"💾 {mueble_slug}.png",
-                            data=fmt_img["png"],
-                            file_name=f"{mueble_slug}.png",
-                            mime="image/png",
-                            use_container_width=True,
-                            key=f"v7_ext_png_{ck}_{gen_id}",
-                        )
-                        st.download_button(
-                            f"💾 {mueble_slug}.jpg",
-                            data=fmt_img["jpg"],
-                            file_name=f"{mueble_slug}.jpg",
-                            mime="image/jpeg",
-                            use_container_width=True,
-                            key=f"v7_ext_jpg_{ck}_{gen_id}",
-                        )
+                        try:
+                            fmt_img = ai_prompt_service_v7.format_image_2054_white(ext_up.getvalue(), target_px=2054)
+                            st.download_button(
+                                f"💾 {mueble_slug}.png",
+                                data=fmt_img["png"],
+                                file_name=f"{mueble_slug}.png",
+                                mime="image/png",
+                                use_container_width=True,
+                                key=f"v7_ext_png_{ck}_{gen_id}",
+                            )
+                            st.download_button(
+                                f"💾 {mueble_slug}.jpg",
+                                data=fmt_img["jpg"],
+                                file_name=f"{mueble_slug}.jpg",
+                                mime="image/jpeg",
+                                use_container_width=True,
+                                key=f"v7_ext_jpg_{ck}_{gen_id}",
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            st.error(f"❌ No se pudo convertir la imagen a 2054×2054: {exc}")
             with h_zip:
                 if "_zip_bytes_cache" not in res:
                     res["_zip_bytes_cache"] = _build_zip(res, include_images=True)
@@ -1902,14 +1918,12 @@ div[data-baseweb="popover"] > div {
 
             items = res.get("items", [])
             for _it in items:
-                if isinstance(_it, dict):
-                    for _pk in ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"):
-                        if _it.get(_pk):
-                            _it[_pk] = integrate_user_comment_into_prompt(
-                                _it[_pk],
-                                user_comment=notas.strip(),
-                                reference_names=ref_names_v7,
-                            )
+                apply_integrated_prompt_fields(
+                    _it,
+                    ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"),
+                    user_comment=notas.strip(),
+                    reference_names=ref_names_v7,
+                )
 
             if len(items) > 1:
                 tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])

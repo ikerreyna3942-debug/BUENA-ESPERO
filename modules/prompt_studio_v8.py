@@ -33,7 +33,9 @@ import streamlit.components.v1 as components
 
 from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (
+    apply_integrated_prompt_fields,
     build_resilient_photo_img_html,
+    fetch_alta_fotos_images,
     inject_drag_only_uploader_guard,
     integrate_user_comment_into_prompt,
     load_drive_file_cached,
@@ -402,9 +404,11 @@ def _read_files(files: Any) -> Tuple[List[bytes], List[str]]:
     return data, names
 
 
-def _load_catalog_item_bytes(item: Dict[str, str]) -> Optional[bytes]:
+def _load_catalog_item_bytes(item: Dict[str, Any]) -> Optional[bytes]:
     if not item:
         return None
+    if item.get("bytes"):
+        return bytes(item["bytes"])
     if item.get("local_path") and os.path.exists(item["local_path"]):
         try:
             return Path(item["local_path"]).read_bytes()
@@ -1304,6 +1308,7 @@ _V8_POP_CAT_OPTIONS: Tuple[str, ...] = (
     "📤 SUBIR",
     "💰 Cotización",
     "🏪 SM S Mueblería",
+    "🚀 Alta de Fotos",
     "🧵 Telas",
     "🪵 Maderas",
     "🔄 Actualizar Drive",
@@ -1440,6 +1445,10 @@ def _render_floating_photo_menu_v8(
                 row_w["source"] = "Maderas"
                 row_w["badge"] = "🪵 Madera"
                 pool.append(row_w)
+
+        if cat_filter == "🚀 Alta de Fotos":
+            for af in fetch_alta_fotos_images():
+                pool.append(dict(af))
 
         matches = filter_catalog_photos_by_name_v8(pool, q_clean, active_names_upper)
         if q_clean and len(q_clean) >= 3 and not matches and cat_filter in _V8_POP_FURNITURE_CATS:
@@ -1742,6 +1751,10 @@ def render_prompt_studio_v8() -> None:
     if "clear_key_v8" not in st.session_state:
         st.session_state.clear_key_v8 = 0
     ck = int(st.session_state.clear_key_v8)
+    pending_photo = st.session_state.pop("_pending_prompt_photo", None)
+    if isinstance(pending_photo, dict) and (pending_photo.get("id") or pending_photo.get("bytes")):
+        p_kind = pending_photo.get("kind") if pending_photo.get("kind") in ("mueble", "fabric", "wood") else "mueble"
+        _pick_catalog_photo_v8(ck, p_kind, pending_photo)
     if st.session_state.pop("_v8_reset_sku_widgets", False):
         st.session_state["sku_input_v8"] = ""
         st.session_state["field_tipo_v8"] = ""
@@ -2438,14 +2451,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
 
             items = res.get("items", [])
             for _it in items:
-                if isinstance(_it, dict):
-                    for _pk in ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"):
-                        if _it.get(_pk):
-                            _it[_pk] = integrate_user_comment_into_prompt(
-                                _it[_pk],
-                                user_comment=notas_clean,
-                                reference_names=ref_names,
-                            )
+                apply_integrated_prompt_fields(
+                    _it,
+                    ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"),
+                    user_comment=notas_clean,
+                    reference_names=ref_names,
+                )
 
             if len(items) > 1:
                 tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])

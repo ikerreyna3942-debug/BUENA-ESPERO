@@ -473,12 +473,16 @@ def main():
 
     if active_app == "📦 Alta de Odoo":
         set_run_context("odoo_catalog")
+        from modules.ui_helpers import release_drag_only_uploader_guard
+        release_drag_only_uploader_guard()
         from modules.odoo_catalog import render_odoo_catalog
         render_odoo_catalog()
         return
 
     if active_app == "🚀 Alta de Fotos":
         set_run_context("alta_fotos")
+        from modules.ui_helpers import release_drag_only_uploader_guard
+        release_drag_only_uploader_guard()
         from modules.alta_fotos_hub import render_alta_fotos_hub
         render_alta_fotos_hub()
         return

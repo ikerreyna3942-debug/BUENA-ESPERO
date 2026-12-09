@@ -290,6 +290,155 @@ class TestV1_2AndCommentIntegrator(unittest.TestCase):
             self.assertEqual(len(out["RENDER"]), 1, "Debe devolver caché al instante en lugar de bloquear")
             self.assertEqual(bg_called["n"], 1, "Debe programar refresco en segundo plano")
 
+    def test_v12_vision_methods_delegate_to_real_v1_methods_without_attribute_error(self) -> None:
+        from unittest import mock
+        from services.ai_prompt_service_v1 import ai_prompt_service as v1_svc
+        from services.ai_prompt_service_v1_2 import AIPromptServiceV1_2
+
+        svc = AIPromptServiceV1_2()
+        svc._vision_cache.clear()
+        with mock.patch.object(
+            v1_svc, "analyze_furniture_for_enhancement", return_value={"furniture_item": "SOFA_REAL"}
+        ) as m_furn, mock.patch.object(
+            v1_svc,
+            "analyze_material",
+            side_effect=lambda b, material_type="auto": {"name": f"MAT_{material_type}"},
+        ) as m_mat:
+            fa = svc.analyze_furniture_image(b"img_furn_bytes_01", "SOFA_REAL")
+            ta = svc.analyze_fabric_swatch(b"img_fab_bytes_01", "BOUCLE")
+            wa = svc.analyze_wood_swatch(b"img_wood_bytes_01", "PAROTA")
+
+        self.assertEqual(fa.get("furniture_item"), "SOFA_REAL")
+        self.assertEqual(ta.get("name"), "MAT_fabric swatch")
+        self.assertEqual(wa.get("name"), "MAT_wood swatch")
+        self.assertEqual(m_furn.call_count, 1)
+        self.assertEqual(m_mat.call_count, 2)
+
+    def test_comment_integrator_uses_real_gemini_runtime_and_rerun_helper_is_idempotent(self) -> None:
+        import services.gemini_runtime as gr
+        from modules.ui_helpers import apply_integrated_prompt_fields
+
+        ci_src = (REPO_ROOT / "services" / "comment_integrator.py").read_text(encoding="utf-8")
+        self.assertIn("build_genai_client", ci_src)
+        self.assertIn("call_gemini_fast", ci_src)
+        self.assertTrue(hasattr(gr, "build_genai_client"))
+        self.assertTrue(hasattr(gr, "call_gemini_fast"))
+        self.assertNotIn("create_genai_client", ci_src)
+        self.assertNotIn("generate_content_with_resilience", ci_src)
+
+        item = {
+            "google_ai_studio": "GENERATE: Clean photo of chair.\n\nNegative Prompt: shadows",
+            "chatgpt_dalle3": "GENERATE: Clean photo of chair.\n\nNegative Prompt: shadows",
+        }
+        # Ejecutar 3 reruns seguidos con el mismo comentario no debe duplicar ni crecer el texto
+        for _ in range(3):
+            apply_integrated_prompt_fields(
+                item,
+                ("google_ai_studio", "chatgpt_dalle3"),
+                user_comment="patas negras",
+                reference_names=["ref1.png"],
+            )
+        txt = item["google_ai_studio"]
+        self.assertEqual(txt.lower().count("matte black"), 1)
+        self.assertEqual(txt.count("SOLO EJEMPLOS VISUALES"), 1)
+
+        # Limpiar comentario/referencias debe restaurar el prompt base exacto
+        apply_integrated_prompt_fields(
+            item,
+            ("google_ai_studio", "chatgpt_dalle3"),
+            user_comment="",
+            reference_names=[],
+        )
+        self.assertEqual(item["google_ai_studio"], "GENERATE: Clean photo of chair.\n\nNegative Prompt: shadows")
+
+    def test_alta_fotos_camera_pull_bridge_drag_guard_release_and_sku_clear(self) -> None:
+        import importlib
+        from unittest import mock
+        import streamlit as st_mod
+        from modules.ui_helpers import (
+            fetch_alta_fotos_images,
+            release_drag_only_uploader_guard,
+            stage_photo_for_prompts,
+        )
+
+        # 1) Drag-only guard scoped via __buenaDragOnlyActive y liberado en main.py para Alta de Fotos / Alta de Odoo
+        ui_src = (REPO_ROOT / "modules" / "ui_helpers.py").read_text(encoding="utf-8")
+        main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("__buenaDragOnlyActive", ui_src)
+        self.assertIn("release_drag_only_uploader_guard", main_src)
+        self.assertTrue(callable(release_drag_only_uploader_guard))
+
+        # 2) Alta de Fotos tiene cámara, selector de carpetas subidas, botón Usar en Prompts y popover de descarga/copia bajo demanda
+        alta_src = (REPO_ROOT / "modules" / "alta_fotos_hub.py").read_text(encoding="utf-8")
+        self.assertIn("camera_input", alta_src)
+        self.assertIn("alta_use_cam", alta_src)
+        self.assertIn("🤖 Prompts", alta_src)
+        self.assertIn("🤖 Usar en Prompts", alta_src)
+        self.assertIn("alta_queue_browse", alta_src)
+        self.assertIn("scope=\"app\"", alta_src)
+
+        # 3) Puente stage_photo_for_prompts + carga en memoria desde V8 y V7
+        m_v8 = importlib.import_module("modules.prompt_studio_v8")
+        m_v7 = importlib.import_module("modules.prompt_studio_v7")
+        m_v12 = importlib.import_module("modules.prompt_studio_v1_2")
+        m_v6 = importlib.import_module("modules.prompt_studio_unified")
+
+        orig_ss = getattr(st_mod, "session_state", None)
+        fake_ss: dict = {}
+        st_mod.session_state = fake_ss
+        try:
+            stage_photo_for_prompts(
+                name="SILLA_CAMARA",
+                filename="SILLA_CAMARA.jpg",
+                raw_bytes=b"\xff\xd8\xff\xe0FAKEJPG",
+                kind="mueble",
+                source="Alta de Fotos",
+            )
+            self.assertEqual(fake_ss.get("_pending_active_app"), "🤖 Prompts + IA")
+            self.assertEqual(fake_ss.get("v7_last_photo_stem"), "SILLA_CAMARA")
+            staged = fake_ss.get("_pending_prompt_photo")
+            self.assertIsInstance(staged, dict)
+            self.assertEqual(m_v8._load_catalog_item_bytes(staged), b"\xff\xd8\xff\xe0FAKEJPG")
+            self.assertEqual(m_v7._load_catalog_item_bytes(staged), b"\xff\xd8\xff\xe0FAKEJPG")
+
+            # 4) _clear_v12_form y _clear_v6_form limpian sku_loaded_data_* y sku_last_searched_* preservando modos
+            fake_ss.update({
+                "v12_keep_mode": "🧵 Solo Tela",
+                "sku_loaded_data_v12": {"sku": "A1"},
+                "sku_last_searched_v12": "A1",
+                "uni_keep_mode": "📦 Catálogo Completo (7 Vistas)",
+                "sku_loaded_data_uni": {"sku": "B2"},
+                "sku_last_searched_uni": "B2",
+            })
+            m_v12._clear_v12_form()
+            m_v6._clear_v6_form()
+            self.assertEqual(fake_ss.get("v12_keep_mode"), "🧵 Solo Tela")
+            self.assertNotIn("sku_loaded_data_v12", fake_ss)
+            self.assertNotIn("sku_last_searched_v12", fake_ss)
+            self.assertEqual(fake_ss.get("uni_keep_mode"), "📦 Catálogo Completo (7 Vistas)")
+            self.assertNotIn("sku_loaded_data_uni", fake_ss)
+            self.assertNotIn("sku_last_searched_uni", fake_ss)
+        finally:
+            if orig_ss is not None:
+                st_mod.session_state = orig_ss
+
+        # 5) fetch_alta_fotos_images filtra solo imágenes y normaliza metadatos para los popovers de V8/V1.2/V7/V6
+        from services.sheets_service import sheets_service
+
+        with mock.patch.object(sheets_service, "resolve_active_staging_folder_id", return_value="STG_1"), mock.patch.object(
+            sheets_service,
+            "list_shared_staging_files",
+            return_value=[
+                {"id": "img1", "name": "SOFA_SUBIDO.png", "kind": "image", "thumbnailLink": "https://t/1"},
+                {"id": "doc1", "name": "ficha.pdf", "kind": "document"},
+            ],
+        ):
+            imgs = fetch_alta_fotos_images()
+        self.assertEqual(len(imgs), 1)
+        self.assertEqual(imgs[0]["id"], "img1")
+        self.assertEqual(imgs[0]["name"], "SOFA_SUBIDO")
+        self.assertEqual(imgs[0]["source"], "Alta de Fotos")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -71,5 +71,8 @@ jobs:
       - name: Run desktop packaging & photo resilience tests
         run: python -m unittest tests/test_desktop_packaging.py -v
 
+      - name: Run V1.2, comment integrator & Alta de Fotos tests
+        run: python -m unittest tests/test_v1_2_and_comments.py -v
+
       - name: Run Project B Apps Script tests
         run: node --test apps_script/project_b_prompts_odoo.test.mjs

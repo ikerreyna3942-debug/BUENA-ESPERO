@@ -283,9 +283,11 @@ def inject_drag_only_uploader_guard() -> None:
             var win = window;
             try { if (window.parent && window.parent.document) win = window.parent; } catch (e) {}
             try {
+                win.__buenaDragOnlyActive = true;
                 if (win.__buenaDragOnlyGuard) return;
                 win.__buenaDragOnlyGuard = true;
                 win.document.addEventListener("click", function(ev) {
+                    if (!win.__buenaDragOnlyActive) return;
                     try {
                         // Permitir selección táctil nativa (Fototeca / Cámara / Archivos) en iPhone, iPad y Android
                         var isCoarse = (win.matchMedia && win.matchMedia("(pointer: coarse)").matches) ||
@@ -301,6 +303,22 @@ def inject_drag_only_uploader_guard() -> None:
                     }
                 }, true);
             } catch (err) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
+def release_drag_only_uploader_guard() -> None:
+    """Desactiva el bloqueo drag-only al salir de Prompts + IA (permite clic normal en Alta de Fotos y Alta de Odoo)."""
+    components.html(
+        """
+        <script>
+        (function() {
+            var win = window;
+            try { if (window.parent && window.parent.document) win = window.parent; } catch (e) {}
+            try { win.__buenaDragOnlyActive = false; } catch (err) {}
         })();
         </script>
         """,
@@ -1110,4 +1128,107 @@ def build_resilient_photo_img_html(
             f'onerror="{onerror}" style="{style}" />'
         )
     return ""
+
+
+def apply_integrated_prompt_fields(
+    target: dict,
+    field_keys: Tuple[str, ...],
+    *,
+    user_comment: str = "",
+    reference_names: Optional[List[str]] = None,
+) -> None:
+    """Aplica integrate_user_comment_into_prompt de forma idempotente (sin duplicar en reruns sucesivos)."""
+    if not isinstance(target, dict):
+        return
+    clean_comment = str(user_comment or "").strip()
+    clean_refs = tuple(str(r).strip() for r in (reference_names or []) if str(r).strip())
+    sig = (clean_comment, clean_refs)
+
+    raw_store = target.get("_raw_prompts_base")
+    if not isinstance(raw_store, dict):
+        raw_store = {}
+        target["_raw_prompts_base"] = raw_store
+    for pk in field_keys:
+        if pk not in raw_store and target.get(pk):
+            raw_store[pk] = str(target[pk])
+
+    if target.get("_integrated_prompt_sig") == sig:
+        return
+
+    for pk in field_keys:
+        base_val = raw_store.get(pk)
+        if not base_val:
+            continue
+        if clean_comment or clean_refs:
+            target[pk] = integrate_user_comment_into_prompt(
+                base_val,
+                user_comment=clean_comment,
+                reference_names=list(clean_refs),
+            )
+        else:
+            target[pk] = base_val
+    target["_integrated_prompt_sig"] = sig
+
+
+def fetch_alta_fotos_images(limit: int = 80) -> List[dict]:
+    """Devuelve las imágenes disponibles en el apartado Alta de Fotos (cola compartida activa)."""
+    try:
+        from services.sheets_service import sheets_service
+
+        staging_id = sheets_service.resolve_active_staging_folder_id()
+        raw_items = sheets_service.list_shared_staging_files(folder_id=staging_id, max_files=limit)
+    except Exception:
+        return []
+
+    out: List[dict] = []
+    for it in raw_items or []:
+        if not isinstance(it, dict) or it.get("kind") != "image":
+            continue
+        fid = str(it.get("id") or "").strip()
+        fname = str(it.get("name") or "foto.png").strip()
+        stem = Path(fname).stem.strip() or fname
+        if not fid:
+            continue
+        out.append({
+            "id": fid,
+            "name": stem,
+            "filename": fname,
+            "source": "Alta de Fotos",
+            "kind": "mueble",
+            "badge": "🚀 Alta de Fotos",
+            "thumbnailLink": str(it.get("thumbnailLink") or ""),
+        })
+    return out
+
+
+def stage_photo_for_prompts(
+    *,
+    name: str,
+    filename: str = "",
+    file_id: str = "",
+    raw_bytes: Optional[bytes] = None,
+    kind: str = "mueble",
+    source: str = "Alta de Fotos",
+    thumbnail_link: str = "",
+) -> None:
+    """Guarda una foto seleccionada en Alta de Fotos para cargarla automáticamente al abrir Prompts + IA."""
+    clean_fname = str(filename or name or "foto.png").strip()
+    clean_stem = Path(clean_fname).stem.strip() or str(name or "Mueble").strip() or "Mueble"
+    norm_kind = kind if kind in ("mueble", "fabric", "wood") else "mueble"
+    payload = {
+        "id": str(file_id or "").strip(),
+        "name": clean_stem,
+        "filename": clean_fname,
+        "source": str(source or "Alta de Fotos"),
+        "kind": norm_kind,
+        "thumbnailLink": str(thumbnail_link or ""),
+    }
+    if raw_bytes:
+        payload["bytes"] = bytes(raw_bytes)
+    st.session_state["_pending_prompt_photo"] = payload
+    if norm_kind == "mueble":
+        st.session_state["v7_last_photo_stem"] = clean_stem
+        st.session_state["v8_last_photo_stem"] = clean_stem
+    st.session_state["_pending_active_app"] = "🤖 Prompts + IA"
+
 

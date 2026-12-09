@@ -20,6 +20,7 @@ from modules.prompt_studio_v8 import (
 )
 from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (
+    fetch_alta_fotos_images,
     inject_drag_only_uploader_guard,
     render_copy_button,
 )
@@ -41,11 +42,15 @@ def _clear_v12_form() -> None:
         "v12_ext2048_",
         "v12_picked_",
         "v12_apply_pick_",
+        "v12_ign_up_",
+        "v12_cur_up_sig_",
         "v12_pop_",
         "sku_last_v12",
         "sku_data_v12",
         "sku_err_v12",
         "sku_last_loaded_v12",
+        "sku_loaded_data_v12",
+        "sku_last_searched_v12",
     )
     for k in list(st.session_state.keys()):
         if k.startswith(prefixes) or k in ("v12_result",):
@@ -74,7 +79,14 @@ def _select_catalog_item_v12(
 ) -> Tuple[List[bytes], List[str], str]:
     sel_key = f"v12_sb_{kind}_{ck}"
     up_key = f"v12_up_{kind}_{ck}"
-    names = [str(it.get("name") or "").strip() for it in items if str(it.get("name") or "").strip()]
+    items_eff: List[Dict[str, Any]] = list(items)
+    picked_item = st.session_state.get(f"v12_picked_item_{kind}_{ck}")
+    if isinstance(picked_item, dict) and str(picked_item.get("name") or "").strip():
+        p_nm = str(picked_item.get("name") or "").strip()
+        if not any(str(it.get("name") or "").strip() == p_nm for it in items_eff):
+            items_eff = [picked_item] + items_eff
+
+    names = [str(it.get("name") or "").strip() for it in items_eff if str(it.get("name") or "").strip()]
     placeholder_opt = f"{label_icon} ({len(names)})"
     options = [placeholder_opt] + names
 
@@ -99,10 +111,15 @@ def _select_catalog_item_v12(
 
     up_bytes, up_names = _read_files(uploaded)
     if up_bytes:
-        return up_bytes, up_names, "Upload"
+        up_sig = "|".join(f"{n}:{len(b)}" for n, b in zip(up_names, up_bytes))
+        st.session_state[f"v12_cur_up_sig_{kind}_{ck}"] = up_sig
+        if up_sig != st.session_state.get(f"v12_ign_up_{kind}_{ck}"):
+            return up_bytes, up_names, "Upload"
+    else:
+        st.session_state[f"v12_cur_up_sig_{kind}_{ck}"] = ""
 
     if chosen and chosen != placeholder_opt:
-        match = next((it for it in items if str(it.get("name") or "").strip() == chosen), None)
+        match = next((it for it in items_eff if str(it.get("name") or "").strip() == chosen), None)
         if match:
             raw = _load_catalog_item_bytes(match)
             if raw:
@@ -112,7 +129,7 @@ def _select_catalog_item_v12(
     return [], [], ""
 
 
-_V12_POP_CAT_OPTIONS = ("🛋️ Muebles", "🧵 Telas", "🪵 Maderas", "🔄 Actualizar Drive")
+_V12_POP_CAT_OPTIONS = ("🛋️ Muebles", "🚀 Alta de Fotos", "🧵 Telas", "🪵 Maderas", "🔄 Actualizar Drive")
 _V12_POP_PICK_PLACEHOLDER = "➕ Seleccionar resultado…"
 
 
@@ -133,6 +150,12 @@ def _on_pop_pick_change_v12(ck: int, target_kind: str) -> None:
     chosen = st.session_state.get(pick_key)
     if chosen and chosen != _V12_POP_PICK_PLACEHOLDER:
         st.session_state[f"v12_apply_pick_{target_kind}_{ck}"] = chosen
+        pop_map = st.session_state.get(f"v12_pop_item_map_{ck}") or {}
+        if chosen in pop_map:
+            st.session_state[f"v12_picked_item_{target_kind}_{ck}"] = dict(pop_map[chosen])
+        cur_sig = st.session_state.get(f"v12_cur_up_sig_{target_kind}_{ck}")
+        if cur_sig:
+            st.session_state[f"v12_ign_up_{target_kind}_{ck}"] = cur_sig
         st.session_state[pick_key] = _V12_POP_PICK_PLACEHOLDER
 
 
@@ -140,6 +163,15 @@ def render_prompt_studio_v1_2() -> None:
     if "clear_key_v12" not in st.session_state:
         st.session_state.clear_key_v12 = 0
     ck = int(st.session_state.clear_key_v12)
+    pending_photo = st.session_state.pop("_pending_prompt_photo", None)
+    if isinstance(pending_photo, dict) and (pending_photo.get("id") or pending_photo.get("bytes")):
+        p_kind = pending_photo.get("kind") if pending_photo.get("kind") in ("mueble", "fabric", "wood") else "mueble"
+        p_name = str(pending_photo.get("name") or pending_photo.get("filename") or "Foto").strip()
+        st.session_state[f"v12_picked_item_{p_kind}_{ck}"] = dict(pending_photo)
+        st.session_state[f"v12_apply_pick_{p_kind}_{ck}"] = p_name
+        cur_sig = st.session_state.get(f"v12_cur_up_sig_{p_kind}_{ck}")
+        if cur_sig:
+            st.session_state[f"v12_ign_up_{p_kind}_{ck}"] = cur_sig
     if st.session_state.pop("_v12_reset_sku_widgets", False):
         st.session_state["sku_input_v12"] = ""
         st.session_state["field_tipo_v12"] = ""
@@ -326,14 +358,20 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         pool, target_kind = all_telas_cat, "fabric"
                     elif p_cat == "🪵 Maderas":
                         pool, target_kind = all_maderas_cat, "wood"
+                    elif p_cat == "🚀 Alta de Fotos":
+                        pool, target_kind = fetch_alta_fotos_images(), "mueble"
                     else:
                         pool, target_kind = all_muebles_cat, "mueble"
-                    matches = [
-                        str(x.get("name") or "").strip()
-                        for x in pool
-                        if str(x.get("name") or "").strip()
-                        and (not q_txt or q_txt in str(x.get("name") or "").upper())
-                    ][:60]
+                    item_map_v12: Dict[str, Dict[str, Any]] = {}
+                    matches: List[str] = []
+                    for x in pool:
+                        nm_x = str(x.get("name") or "").strip()
+                        if nm_x and (not q_txt or q_txt in nm_x.upper()) and nm_x not in item_map_v12:
+                            item_map_v12[nm_x] = x
+                            matches.append(nm_x)
+                            if len(matches) >= 60:
+                                break
+                    st.session_state[f"v12_pop_item_map_{ck}"] = item_map_v12
                     pick_opts = [_V12_POP_PICK_PLACEHOLDER] + matches
                     pick_key = f"v12_pop_pick_{ck}"
                     if st.session_state.get(pick_key) not in pick_opts:
@@ -525,17 +563,20 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                             label_visibility="collapsed",
                         )
                         if ext_up is not None:
-                            fmt_img = ai_prompt_service_v1_2.format_image_2048_white(
-                                ext_up.getvalue(), target_px=V1_2_TARGET_PX
-                            )
-                            st.download_button(
-                                "⬇️ PNG 2048×2048",
-                                data=fmt_img,
-                                file_name=f"{res.get('mueble_name', 'MUEBLE')}_2048.png",
-                                mime="image/png",
-                                use_container_width=True,
-                                key=f"v12_dl2048_{ck}_{gen_id}",
-                            )
+                            try:
+                                fmt_img = ai_prompt_service_v1_2.format_image_2048_white(
+                                    ext_up.getvalue(), target_px=V1_2_TARGET_PX
+                                )
+                                st.download_button(
+                                    "⬇️ PNG 2048×2048",
+                                    data=fmt_img,
+                                    file_name=f"{res.get('mueble_name', 'MUEBLE')}_2048.png",
+                                    mime="image/png",
+                                    use_container_width=True,
+                                    key=f"v12_dl2048_{ck}_{gen_id}",
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                st.error(f"❌ No se pudo convertir la imagen a 2048×2048: {exc}")
                 with h_zip:
                     st.download_button(
                         "📦 ZIP",
@@ -547,6 +588,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     )
                 with h_alta:
                     if st.button("🚀 Subir", use_container_width=True, key=f"v12_goto_alta_{ck}_{gen_id}"):
+                        st.session_state["v7_last_photo_stem"] = str(res.get("mueble_name") or "").strip()
                         st.session_state["_pending_active_app"] = "🚀 Alta de Fotos"
                         st.rerun()
 
