@@ -58,6 +58,7 @@ from services.ai_prompt_service_v8 import (
     resolve_v8_furniture_type_hint,
 )
 from services.ai_prompt_service_v9 import ai_prompt_service_v9
+from services.turntable_v9 import DEFAULT_FRAMES, generate_turntable
 from services.sheets_service import SUBIR_DRIVE_ID, sheets_service
 
 # Carpetas de fotos de muebles en V9 (RENDER + SUBIR + Cotización + SM S Mueblería)
@@ -141,6 +142,10 @@ _FURNITURE_FOLDER_SPECS: Dict[str, Dict[str, Any]] = {
 IMG_TYPES = ["png", "jpg", "jpeg", "webp", "bmp", "heic", "tiff", "jfif", "avif"]
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".tiff", ".jfif", ".avif"}
 MATERIAL_MODES = dict(MATERIAL_SUBMODES)
+
+# Modos V9 = modos V7/V8 + Giro 360° (12 cuadros para el Zoetrope Museum, Nano Banana 3)
+GIRO_MODE_ID = "giro_360"
+V9_MODES: Dict[str, str] = {**MODES, GIRO_MODE_ID: "🔄 Giro 360°"}
 
 
 def _scan_local_dir(target_dir: Path, recursive: bool = False, source_label: str = "") -> List[Dict[str, str]]:
@@ -1551,6 +1556,7 @@ def _clear_v9_form_state(ck: int) -> None:
     """
     clear_prefixes = (
         "v9_result",
+        "v9_turntable",
         "v9_last_photo_stem",
         "v9_last_sku",
         "v9_gen_id_",
@@ -1750,6 +1756,29 @@ def _render_item_v9(
         st.text_area("Prompt", txt, height=115, key=f"v9_mj_{idx}_{ck}_{gen_id}", label_visibility="collapsed")
 
 
+def _render_turntable_v9(tt: Dict[str, Any], ck: int) -> None:
+    """Muestra el giro 360° (GIF animado) + descargas (tira para Zoetrope, GIF, ZIP)."""
+    slug = _sanitize_zip_component_v9(tt.get("name", "mueble"), "mueble")
+    st.markdown(f"**{tt.get('name', 'Mueble')}** · giro 360° · {len(tt.get('frames', []))} cuadros")
+    st.image(tt["gif"], use_container_width=True)
+    d1, d2, d3 = st.columns(3, gap="small")
+    with d1:
+        st.download_button(
+            "🎞️ Tira Zoetrope", data=tt["strip_png"], file_name=f"{slug}_giro_tira.png",
+            mime="image/png", use_container_width=True, key=f"v9_tt_strip_{ck}",
+        )
+    with d2:
+        st.download_button(
+            "🖼️ GIF", data=tt["gif"], file_name=f"{slug}_giro.gif",
+            mime="image/gif", use_container_width=True, key=f"v9_tt_gif_{ck}",
+        )
+    with d3:
+        st.download_button(
+            "📦 ZIP", data=tt["zip"], file_name=f"{slug}_giro.zip",
+            mime="application/zip", use_container_width=True, key=f"v9_tt_zip_{ck}",
+        )
+
+
 def render_prompt_studio_v9() -> None:
     if "clear_key_v9" not in st.session_state:
         st.session_state.clear_key_v9 = 0
@@ -1844,12 +1873,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
     # ENCABEZADO DE 1 SOLA LÍNEA (REGLA 1): MODO + SUB-OPCIÓN + SKU / MUEBLE / MEDIDAS
     # =====================================================================
     with st.container(border=True):
-        mode_labels = list(MODES.values())
+        mode_labels = list(V9_MODES.values())
         if st.session_state.get("v9_keep_mode") not in mode_labels:
             st.session_state["v9_keep_mode"] = mode_labels[0]
 
         cur_mode_preview = next(
-            (k for k, v in MODES.items() if v == st.session_state["v9_keep_mode"]),
+            (k for k, v in V9_MODES.items() if v == st.session_state["v9_keep_mode"]),
             "catalogo",
         )
         needs_sub = cur_mode_preview in ("vista_suelta", "material", "entorno")
@@ -1867,7 +1896,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 key="v9_keep_mode",
                 label_visibility="collapsed",
             )
-            mode = next(k for k, v in MODES.items() if v == mode_label)
+            mode = next(k for k, v in V9_MODES.items() if v == mode_label)
 
         vista_id = "vista_3_4_derecha"
         material_mode = "fabric_only"
@@ -2187,7 +2216,45 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     status_slot.error(f"❌ {e}")
 
         # ------------------------------------------------------------------ BOTÓN 1: GENERAR MODO ELEGIDO
-        if go:
+        if go and mode == GIRO_MODE_ID:
+            giro_src = m_bytes or ([batch_views_files[0][1]] if batch_views_files else [])
+            giro_names = m_names or ([batch_views_files[0][0]] if batch_views_files else [])
+            if not giro_src:
+                status_slot.error("⚠️ Elige o sube la foto del mueble.")
+            elif not ai_prompt_service_v9.get_api_key():
+                status_slot.error("⚠️ Falta GEMINI_API_KEY en el servidor (variable de entorno o secrets).")
+            else:
+                giro_name = _extract_exact_photo_stem(
+                    resolve_copied_photo_filename(giro_names[0], "mueble.png") if giro_names else "",
+                    fallback=sku_code or "Mueble",
+                )
+                bar = status_slot.progress(0.0, text=f"🔄 Generando giro 360° ({DEFAULT_FRAMES} cuadros) con Nano Banana 3...")
+
+                def _giro_progress(done_n: int, total_n: int) -> None:
+                    bar.progress(done_n / total_n, text=f"🔄 Cuadro {done_n}/{total_n}...")
+
+                try:
+                    giro_res, giro_err = generate_turntable(
+                        ai_prompt_service_v9,
+                        giro_src[0],
+                        giro_name,
+                        fabric_bytes=fabric_bytes,
+                        wood_bytes=wood_bytes,
+                        furniture_type=tipo or "",
+                        notes=notas_clean,
+                        frames=DEFAULT_FRAMES,
+                        progress=_giro_progress,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    giro_res, giro_err = None, str(exc)
+                if giro_res:
+                    st.session_state["v9_turntable"] = giro_res
+                    st.session_state.pop("v9_result", None)
+                    status_slot.empty()
+                    st.toast(f"✅ Giro 360° listo: {giro_name}")
+                else:
+                    status_slot.error(f"❌ {giro_err}")
+        elif go:
             err = None
             eff_m_bytes = m_bytes
             eff_m_names = m_names
@@ -2363,6 +2430,10 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
     # =====================================================================
     with col_out:
         with st.container(border=True):
+            tt = st.session_state.get("v9_turntable")
+            if tt and mode == GIRO_MODE_ID:
+                _render_turntable_v9(tt, ck)
+                return
             res = st.session_state.get("v9_result")
             if not res:
                 return

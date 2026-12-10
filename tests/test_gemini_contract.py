@@ -178,9 +178,9 @@ class TestRule1CleanSingleLineUI(unittest.TestCase):
         self.assertIn("display: none !important;", src)
         self.assertIn("st.columns([1.15, 0.72, 3.13]", src)
         self.assertIn("st.selectbox(", src)
-        self.assertIn('["🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]', src)
-        # Defensive stale session fallback to V8
-        self.assertIn('st.session_state["sidebar_version"] = "🤖 V8"', src)
+        self.assertIn('["🍌 V9 · NB3", "🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]', src)
+        # Defensive stale session fallback to V9 (versión por defecto)
+        self.assertIn('st.session_state["sidebar_version"] = "🍌 V9 · NB3"', src)
 
     def test_v7_and_v8_use_selectbox_inline_header_no_radio_and_no_duplicate_dims(self) -> None:
         for rel in ("modules/prompt_studio_v7.py", "modules/prompt_studio_v8.py"):

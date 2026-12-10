@@ -437,7 +437,7 @@ def main():
         if active_app == "🤖 Prompts + IA":
             _valid_versions = ["🍌 V9 · NB3", "🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]
             if st.session_state.get("sidebar_version") not in _valid_versions:
-                st.session_state["sidebar_version"] = "🤖 V8"
+                st.session_state["sidebar_version"] = "🍌 V9 · NB3"
             ver_raw = st.selectbox(
                 "Versión:",
                 _valid_versions,

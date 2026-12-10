@@ -1533,6 +1533,10 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
             "RENDER_DEPLOY.md",
             "STREAMLIT_CLOUD_DEPLOY.md",
             "modules/prompt_studio_v8.py",
+            "modules/prompt_studio_v9.py",
+            "services/ai_prompt_service_v9.py",
+            "services/turntable_v9.py",
+            "tests/test_v9.py",
             "modules/alta_fotos_hub.py",
             "modules/ui_helpers.py",
             "scripts/print_render_env.py",
@@ -2481,6 +2485,7 @@ class TestV8StrictLifecycleSimulatorAndStaticAST(unittest.TestCase):
             alta_called = []
 
             with patch.object(alta_mod, "render_alta_fotos_hub", side_effect=lambda: alta_called.append(True)):
+                rt.session_state.setdefault("sidebar_version", "🤖 V8")  # V9 es el default; este flujo valida V8
                 rt.run_script(main_mod.main)
                 sofa_opt = next(o for o in rt.widget_options["v8_pop_pick_0"] if "SOFA MILAN" in o)
                 tela_opt = next(o for o in rt.widget_options["v8_pop_pick_0"] if "TELA NATURAL" in o)
@@ -2659,6 +2664,8 @@ if {drive_error_mode!r}:
 elif {use_main!r}:
     import main as app_main
     import modules.alta_fotos_hub as alta_hub
+    import streamlit as _st_sel
+    _st_sel.session_state.setdefault("sidebar_version", "🤖 V8")  # V9 es la versión por defecto; estos flujos validan V8
     with patch.object(v8, "cargar_todo_catalogo_v8", return_value=(fake_muebles, fake_telas, fake_maderas)), \\
          patch.object(sheets_service, "ensure_connected", return_value=False), \\
          patch.object(sheets_service, "get_drive_thumbnail_bytes", return_value=sofa_png), \\
