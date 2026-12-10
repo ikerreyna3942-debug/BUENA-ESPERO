@@ -303,6 +303,16 @@ class AIPromptServiceV8(AIPromptServiceV7):
 
     _BUILTIN_KEY_B64 = ""
 
+    def _image_model_chain(self, preferred_image_model: str) -> List[str]:
+        """Orden de modelos de imagen a intentar (hook sobrescribible por V9)."""
+        return [preferred_image_model] + [
+            m for m in DEFAULT_V8_IMAGE_MODELS if m != preferred_image_model
+        ]
+
+    def _image_generation_config(self, types: Any, model: str) -> Any:
+        """Config de generación de imagen (hook sobrescribible por V9)."""
+        return types.GenerateContentConfig(response_modalities=["IMAGE", "TEXT"])
+
     def __init__(self) -> None:
         self._builtin_key = ""
         self.default_api_key = ""
@@ -3371,9 +3381,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
                         seq.append(self._prepare_image(anchor_bytes, max_dim=1024))
                     return seq
 
-                img_models = [preferred_image_model] + [
-                    m for m in DEFAULT_V8_IMAGE_MODELS if m != preferred_image_model
-                ]
+                img_models = self._image_model_chain(preferred_image_model)
 
                 best_formatted: Optional[Dict[str, Any]] = None
                 best_purity: float = -1.0
@@ -3395,9 +3403,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
                                 resp = client.models.generate_content(
                                     model=m,
                                     contents=contents_img,
-                                    config=types.GenerateContentConfig(
-                                        response_modalities=["IMAGE", "TEXT"],
-                                    ),
+                                    config=self._image_generation_config(types, m),
                                 )
                                 raw_out: Optional[bytes] = None
                                 for cand in getattr(resp, "candidates", None) or []:

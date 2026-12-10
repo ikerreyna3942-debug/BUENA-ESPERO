@@ -435,7 +435,7 @@ def main():
         )
     with c_ver:
         if active_app == "🤖 Prompts + IA":
-            _valid_versions = ["🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]
+            _valid_versions = ["🍌 V9 · NB3", "🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]
             if st.session_state.get("sidebar_version") not in _valid_versions:
                 st.session_state["sidebar_version"] = "🤖 V8"
             ver_raw = st.selectbox(
@@ -446,7 +446,8 @@ def main():
                 label_visibility="collapsed",
             )
             version = (
-                "V8" if "V8" in ver_raw
+                "V9" if "V9" in ver_raw
+                else "V8" if "V8" in ver_raw
                 else ("V1.2" if "V1.2" in ver_raw else ("V7" if "V7" in ver_raw else ver_raw))
             )
         else:
@@ -487,7 +488,11 @@ def main():
         render_alta_fotos_hub()
         return
 
-    if version == "V8":
+    if version == "V9":
+        set_run_context("studio_v9")
+        from modules.prompt_studio_v9 import render_prompt_studio_v9
+        render_prompt_studio_v9()
+    elif version == "V8":
         set_run_context("studio_v8")
         from modules.prompt_studio_v8 import render_prompt_studio_v8
         render_prompt_studio_v8()

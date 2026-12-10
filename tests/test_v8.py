@@ -1206,8 +1206,8 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
 
     def test_main_py_v8_version_options_normalization_and_routing(self) -> None:
         main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
-        self.assertIn('["🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]', main_src)
-        self.assertIn('"V8" if "V8" in ver_raw', main_src)
+        self.assertIn('["🍌 V9 · NB3", "🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]', main_src)
+        self.assertIn('"V8" if "V8" in ver_raw', main_src)  # V9 se evalúa antes (`else "V8" if ...`)
         self.assertIn("from modules.prompt_studio_v8 import render_prompt_studio_v8", main_src)
         self.assertIn("render_prompt_studio_v8()", main_src)
         self.assertIn('initial_sidebar_state="collapsed"', main_src)
