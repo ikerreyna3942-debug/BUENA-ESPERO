@@ -349,10 +349,51 @@ def get_zoom_lock_html() -> str:
                     } catch (ePush) {}
                 };
 
+                var hasUserActivation = function() {
+                    try {
+                        var ua = win.navigator && win.navigator.userActivation;
+                        if (ua && typeof ua.isActive === "boolean") return ua.isActive;
+                    } catch (eUa) {}
+                    return true;
+                };
+
+                var androidCw = null;
+                var isAndroidWebCw = function() {
+                    if (isEmbeddedIframe) return false;
+                    if (typeof win.CloseWatcher !== "function") return false;
+                    try {
+                        if (win.Capacitor && typeof win.Capacitor.isNativePlatform === "function" && win.Capacitor.isNativePlatform()) return false;
+                    } catch (eCap) {}
+                    return /android/i.test(String((win.navigator && win.navigator.userAgent) || ""));
+                };
+
+                var ensureAndroidCw = function() {
+                    if (!isAndroidWebCw() || androidCw) return;
+                    if (exitArmedUntil > 0 && Date.now() <= exitArmedUntil) return;
+                    try {
+                        var w = new win.CloseWatcher();
+                        w.onclose = function() {
+                            if (androidCw === w) androidCw = null;
+                            var act = win.__buenaHandleNativeBack("android_back");
+                            if (act === "handled") {
+                                setTimeout(ensureAndroidCw, 0);
+                            } else if (act === "armed" && backDepth > 0 && win.history && typeof win.history.go === "function") {
+                                var d = -backDepth;
+                                backDepth = 0;
+                                isHandlingPop = true;
+                                try { win.history.go(d); } catch (eG) {}
+                                setTimeout(function() { isHandlingPop = false; }, 60);
+                            }
+                        };
+                        androidCw = w;
+                    } catch (eCw) {}
+                };
+
                 var armOnGesture = function() {
                     if (isHandlingPop) return;
                     if (exitArmedUntil > 0) clearExitGuard(true);
-                    if (backDepth < 1) pushGuardState();
+                    ensureAndroidCw();
+                    if (backDepth < 1 && hasUserActivation()) pushGuardState();
                 };
 
                 var isEmbeddedIframe = false;
@@ -384,6 +425,7 @@ def get_zoom_lock_html() -> str:
                         exitTimer = null;
                         exitArmedUntil = 0;
                         hideToast();
+                        ensureAndroidCw();
                     }, EXIT_GUARD_MS);
                     return "armed";
                 };
@@ -393,6 +435,8 @@ def get_zoom_lock_html() -> str:
                         var initUrl = (win.location.pathname || "") + (win.location.search || "") + (win.location.hash || "");
                         win.history.replaceState({ __buenaBackNav: true, sid: sid, depth: 0 }, "", initUrl);
                     } catch (eRep) {}
+
+                    ensureAndroidCw();
 
                     win.addEventListener("popstate", function(ev) {
                         if (isHandlingPop) return;
@@ -426,6 +470,7 @@ def get_zoom_lock_html() -> str:
                                 exitTimer = null;
                                 exitArmedUntil = 0;
                                 hideToast();
+                                ensureAndroidCw();
                             }, EXIT_GUARD_MS);
                             if (backDepth === 0) pushGuardState();
                         } finally {
@@ -434,7 +479,6 @@ def get_zoom_lock_html() -> str:
                     });
 
                     doc.addEventListener("click", armOnGesture, true);
-                    doc.addEventListener("pointerdown", armOnGesture, { capture: true, passive: true });
                     doc.addEventListener("keydown", function(ev) {
                         if (!ev) return;
                         var k = String(ev.key || "");

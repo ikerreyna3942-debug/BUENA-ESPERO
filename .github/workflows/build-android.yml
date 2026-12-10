@@ -178,6 +178,14 @@ jobs:
                   )
                   mtxt = mtxt.replace("public class MainActivity extends BridgeActivity {}", body_block, 1)
                   ma.write_text(mtxt, encoding="utf-8")
+
+          root_gradle = Path("android/build.gradle")
+          if root_gradle.exists():
+              rgtxt = root_gradle.read_text(encoding="utf-8")
+              mirror = "maven { url \"https://maven-central.storage-download.googleapis.com/maven2\" }\n        mavenCentral()"
+              if "maven-central.storage-download.googleapis.com" not in rgtxt and "mavenCentral()" in rgtxt:
+                  rgtxt = rgtxt.replace("mavenCentral()", mirror)
+                  root_gradle.write_text(rgtxt, encoding="utf-8")
           '
           for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
             if [ -d "$dir" ]; then
@@ -191,7 +199,14 @@ jobs:
         working-directory: android-app/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          for attempt in 1 2 3; do
+            if ./gradlew assembleDebug --no-daemon; then
+              exit 0
+            fi
+            echo "Gradle attempt $attempt failed; retrying in 15s..."
+            sleep 15
+          done
+          exit 1
 
       - name: Copy APK artifact
         run: |
