@@ -216,6 +216,241 @@ def get_zoom_lock_html() -> str:
             }
             doc.addEventListener("focusin", function() { setTimeout(syncKb, 180); }, true);
             doc.addEventListener("focusout", function() { setTimeout(syncKb, 120); }, true);
+
+            // Soporte universal de botones del sistema (Android 3 botones / gestos, iOS, PWA, Navegador, Escritorio)
+            win.__buenaSetSafeAreaInsets = function(top, right, bottom, left) {
+                try {
+                    if (!doc || !doc.documentElement) return false;
+                    var px = function(v) { var n = Number(v); return (isFinite(n) && n > 0 ? Math.round(n) : 0) + "px"; };
+                    doc.documentElement.style.setProperty("--buena-safe-top", px(top));
+                    doc.documentElement.style.setProperty("--buena-safe-right", px(right));
+                    doc.documentElement.style.setProperty("--buena-safe-bottom", px(bottom));
+                    doc.documentElement.style.setProperty("--buena-safe-left", px(left));
+                    return true;
+                } catch (eSafe) { return false; }
+            };
+
+            if (!win.__buenaBackNavInstalled) {
+                win.__buenaBackNavInstalled = true;
+                var EXIT_GUARD_MS = 2500;
+                var EXIT_MSG = "Presiona Atrás otra vez para salir";
+                var backDepth = 0;
+                var lastPushAt = 0;
+                var exitArmedUntil = 0;
+                var exitTimer = null;
+                var toastTimer = null;
+                var isHandlingPop = false;
+                var sid = "buena_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+
+                var ensureToast = function() {
+                    if (!doc || !doc.body) return null;
+                    if (!doc.getElementById("buena-back-toast-style") && doc.head) {
+                        var stEl = doc.createElement("style");
+                        stEl.id = "buena-back-toast-style";
+                        stEl.textContent = ".buena-back-toast{position:fixed;left:50%;bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--buena-safe-bottom,0px)) + var(--buena-kb-inset,0px));transform:translateX(-50%) translateY(10px);z-index:2147483000;max-width:min(calc(100vw - 32px),360px);padding:10px 16px;border-radius:999px;background:rgba(15,23,42,0.95);color:#F8FAFC;border:1px solid rgba(56,189,248,0.55);font:700 13px/1.3 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,0.45);pointer-events:none;text-align:center;opacity:0;transition:opacity 0.18s ease,transform 0.18s ease;}.buena-back-toast.is-visible{opacity:1;transform:translateX(-50%) translateY(0);}.buena-back-toast.hidden{display:none!important;}";
+                        doc.head.appendChild(stEl);
+                    }
+                    var el = doc.getElementById("buenaBackNavToast");
+                    if (!el) {
+                        el = doc.createElement("div");
+                        el.id = "buenaBackNavToast";
+                        el.className = "buena-back-toast hidden";
+                        el.setAttribute("role", "status");
+                        el.setAttribute("aria-live", "polite");
+                        doc.body.appendChild(el);
+                    }
+                    return el;
+                };
+
+                var hideToast = function() {
+                    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+                    var el = doc && doc.getElementById("buenaBackNavToast");
+                    if (el) { el.classList.remove("is-visible"); el.classList.add("hidden"); }
+                };
+
+                var showToast = function(msg, ms) {
+                    var el = ensureToast();
+                    if (!el || !msg) return;
+                    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+                    el.textContent = String(msg);
+                    el.classList.remove("hidden");
+                    el.classList.add("is-visible");
+                    toastTimer = setTimeout(hideToast, ms || 1900);
+                };
+
+                var clearExitGuard = function(alsoHide) {
+                    exitArmedUntil = 0;
+                    if (exitTimer) { clearTimeout(exitTimer); exitTimer = null; }
+                    if (alsoHide) hideToast();
+                };
+
+                var isVisibleEl = function(el) {
+                    if (!el) return false;
+                    try {
+                        var rect = el.getBoundingClientRect();
+                        return rect && rect.width > 0 && rect.height > 0;
+                    } catch (e) { return false; }
+                };
+
+                var tryUnwindUiLayer = function() {
+                    try {
+                        // 1. Imagen o elemento en pantalla completa de Streamlit
+                        var fsExit = doc.querySelector('button[title*="Exit fullscreen" i], button[aria-label*="Exit fullscreen" i], button[title*="Salir de pantalla completa" i]');
+                        if (fsExit && isVisibleEl(fsExit)) {
+                            fsExit.click();
+                            return true;
+                        }
+                        if (doc.fullscreenElement && typeof doc.exitFullscreen === "function") {
+                            doc.exitFullscreen().catch(function() {});
+                            return true;
+                        }
+                        // 2. Modal / diálogo abierto
+                        var dialogs = doc.querySelectorAll('div[role="dialog"]');
+                        for (var i = dialogs.length - 1; i >= 0; i--) {
+                            var dlg = dialogs[i];
+                            if (!isVisibleEl(dlg)) continue;
+                            var closeBtn = dlg.querySelector('button[aria-label="Close"], button[aria-label="Cerrar"], button[data-testid="stBaseButton-headerNoPadding"]');
+                            if (closeBtn) { closeBtn.click(); return true; }
+                            dlg.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+                            return true;
+                        }
+                        // 3. Menú desplegable / popover abierto
+                        var popovers = doc.querySelectorAll('div[data-baseweb="popover"], ul[role="listbox"]');
+                        for (var p = popovers.length - 1; p >= 0; p--) {
+                            if (!isVisibleEl(popovers[p])) continue;
+                            doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+                            if (doc.body && typeof doc.body.click === "function") doc.body.click();
+                            return true;
+                        }
+                        // 4. Campo enfocado con teclado virtual abierto
+                        var act = doc.activeElement;
+                        if (act && /^(INPUT|TEXTAREA|SELECT)$/.test(act.tagName || "") && typeof act.blur === "function") {
+                            var vv = win.visualViewport;
+                            var kbOpen = vv && ((win.innerHeight || 0) - vv.height > 90);
+                            if (kbOpen) {
+                                act.blur();
+                                return true;
+                            }
+                        }
+                    } catch (eUnwind) {}
+                    return false;
+                };
+
+                var pushGuardState = function() {
+                    try {
+                        if (!win.history || typeof win.history.pushState !== "function") return;
+                        if (backDepth >= 1) return;
+                        var nowTs = Date.now();
+                        if (nowTs - lastPushAt < 80) return;
+                        lastPushAt = nowTs;
+                        backDepth = 1;
+                        var sameUrl = (win.location.pathname || "") + (win.location.search || "") + (win.location.hash || "");
+                        win.history.pushState({ __buenaBackNav: true, sid: sid, depth: 1 }, "", sameUrl);
+                    } catch (ePush) {}
+                };
+
+                var armOnGesture = function() {
+                    if (isHandlingPop) return;
+                    if (exitArmedUntil > 0) clearExitGuard(true);
+                    if (backDepth < 1) pushGuardState();
+                };
+
+                var isEmbeddedIframe = false;
+                try {
+                    isEmbeddedIframe = Boolean(win.parent && win.parent !== win);
+                } catch (eEmb) {
+                    isEmbeddedIframe = true;
+                }
+
+                win.__buenaHandleNativeBack = function(source) {
+                    var src = String(source || "android_back");
+                    var allowExit = (src === "android_back" || src === "native_back");
+                    if (tryUnwindUiLayer()) {
+                        clearExitGuard(false);
+                        return "handled";
+                    }
+                    if (!allowExit) {
+                        return "root";
+                    }
+                    var nowTs = Date.now();
+                    if (exitArmedUntil > 0 && nowTs <= exitArmedUntil) {
+                        clearExitGuard(true);
+                        return "exit";
+                    }
+                    clearExitGuard(false);
+                    exitArmedUntil = nowTs + EXIT_GUARD_MS;
+                    showToast(EXIT_MSG, EXIT_GUARD_MS);
+                    exitTimer = setTimeout(function() {
+                        exitTimer = null;
+                        exitArmedUntil = 0;
+                        hideToast();
+                    }, EXIT_GUARD_MS);
+                    return "armed";
+                };
+
+                if (!isEmbeddedIframe) {
+                    try {
+                        var initUrl = (win.location.pathname || "") + (win.location.search || "") + (win.location.hash || "");
+                        win.history.replaceState({ __buenaBackNav: true, sid: sid, depth: 0 }, "", initUrl);
+                    } catch (eRep) {}
+
+                    win.addEventListener("popstate", function(ev) {
+                        if (isHandlingPop) return;
+                        isHandlingPop = true;
+                        try {
+                            var st = ev && ev.state;
+                            var incoming = (st && st.__buenaBackNav && st.sid === sid && typeof st.depth === "number") ? st.depth : 0;
+                            if (incoming > backDepth) {
+                                clearExitGuard(true);
+                                backDepth = incoming;
+                                return;
+                            }
+                            backDepth = incoming;
+                            if (tryUnwindUiLayer()) {
+                                clearExitGuard(false);
+                                if (backDepth === 0) pushGuardState();
+                                return;
+                            }
+                            var nowTs = Date.now();
+                            if (exitArmedUntil > 0 && nowTs <= exitArmedUntil) {
+                                clearExitGuard(true);
+                                if (win.history && typeof win.history.back === "function") {
+                                    win.history.back();
+                                }
+                                return;
+                            }
+                            clearExitGuard(false);
+                            exitArmedUntil = nowTs + EXIT_GUARD_MS;
+                            showToast(EXIT_MSG, EXIT_GUARD_MS);
+                            exitTimer = setTimeout(function() {
+                                exitTimer = null;
+                                exitArmedUntil = 0;
+                                hideToast();
+                            }, EXIT_GUARD_MS);
+                            if (backDepth === 0) pushGuardState();
+                        } finally {
+                            isHandlingPop = false;
+                        }
+                    });
+
+                    doc.addEventListener("click", armOnGesture, true);
+                    doc.addEventListener("pointerdown", armOnGesture, { capture: true, passive: true });
+                    doc.addEventListener("keydown", function(ev) {
+                        if (!ev) return;
+                        var k = String(ev.key || "");
+                        var isMac = /mac/i.test((win.navigator && win.navigator.platform) || "") && !/iphone|ipad/i.test((win.navigator && win.navigator.userAgent) || "");
+                        var isBackKey = (k === "BrowserBack" || k === "GoBack")
+                            || (!isMac && ev.altKey && !ev.ctrlKey && !ev.metaKey && k === "ArrowLeft")
+                            || (isMac && ev.metaKey && !ev.ctrlKey && !ev.altKey && k === "[");
+                        if (isBackKey) {
+                            ev.preventDefault();
+                            win.__buenaHandleNativeBack("shortcut");
+                            return;
+                        }
+                        if (k !== "Escape") armOnGesture();
+                    }, true);
+                }
+            }
         } catch (err) {}
     })();
     </script>
@@ -257,7 +492,7 @@ def main():
         }
         .block-container {
             max-width: 100% !important;
-            padding: calc(0.35rem + env(safe-area-inset-top, 0px)) calc(0.55rem + env(safe-area-inset-right, 0px)) calc(0.5rem + env(safe-area-inset-bottom, 0px) + var(--buena-kb-inset, 0px)) calc(0.55rem + env(safe-area-inset-left, 0px)) !important;
+            padding: calc(0.35rem + max(env(safe-area-inset-top, 0px), var(--buena-safe-top, 0px))) calc(0.55rem + max(env(safe-area-inset-right, 0px), var(--buena-safe-right, 0px))) calc(0.5rem + max(env(safe-area-inset-bottom, 0px), var(--buena-safe-bottom, 0px)) + var(--buena-kb-inset, 0px)) calc(0.55rem + max(env(safe-area-inset-left, 0px), var(--buena-safe-left, 0px))) !important;
         }
         .top-nav-links {
             display: flex;

@@ -205,6 +205,51 @@ function createMainWindow(targetUrl) {
     return { action: 'deny' };
   });
 
+  function triggerDesktopBack() {
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents) return;
+    const js = '(function(){try{return typeof window.__buenaHandleNativeBack==="function"?String(window.__buenaHandleNativeBack("desktop_back")||""):"";}catch(e){return "";}})()';
+    mainWindow.webContents.executeJavaScript(js, true).then((res) => {
+      if (res === 'handled' || res === 'armed' || res === 'blocked' || res === 'root') return;
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && mainWindow.webContents.canGoBack()) {
+        mainWindow.webContents.goBack();
+      }
+    }).catch(() => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && mainWindow.webContents.canGoBack()) {
+        mainWindow.webContents.goBack();
+      }
+    });
+  }
+
+  mainWindow.on('app-command', (_ev, cmd) => {
+    if (cmd === 'browser-backward') {
+      triggerDesktopBack();
+    } else if (cmd === 'browser-forward' && mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.canGoForward()) {
+      mainWindow.webContents.goForward();
+    }
+  });
+
+  mainWindow.on('swipe', (_ev, direction) => {
+    if (direction === 'left') {
+      triggerDesktopBack();
+    } else if (direction === 'right' && mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.canGoForward()) {
+      mainWindow.webContents.goForward();
+    }
+  });
+
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (!input || input.type !== 'keyDown') return;
+    const isMac = process.platform === 'darwin';
+    const isBackShortcut =
+      input.key === 'BrowserBack' ||
+      input.key === 'GoBack' ||
+      (!isMac && input.alt && !input.control && !input.meta && input.key === 'ArrowLeft') ||
+      (isMac && input.meta && !input.control && !input.alt && input.key === '[');
+    if (isBackShortcut) {
+      event.preventDefault();
+      triggerDesktopBack();
+    }
+  });
+
   mainWindow.once('ready-to-show', () => {
     if (splashWindow && !splashWindow.isDestroyed()) {
       splashWindow.close();
