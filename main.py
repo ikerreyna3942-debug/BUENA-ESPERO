@@ -364,7 +364,14 @@ def get_zoom_lock_html() -> str:
                     try {
                         if (win.Capacitor && typeof win.Capacitor.isNativePlatform === "function" && win.Capacitor.isNativePlatform()) return false;
                     } catch (eCap) {}
-                    return /android/i.test(String((win.navigator && win.navigator.userAgent) || ""));
+                    var ua = String((win.navigator && win.navigator.userAgent) || "");
+                    if (/android/i.test(ua)) return true;
+                    if (/iphone|ipad|ipod/i.test(ua)) return false;
+                    try {
+                        var isCoarse = Boolean(win.matchMedia && win.matchMedia("(pointer: coarse)").matches);
+                        if (isCoarse && /linux/i.test(ua)) return true;
+                    } catch (eMm) {}
+                    return false;
                 };
 
                 var ensureAndroidCw = function() {
@@ -392,8 +399,8 @@ def get_zoom_lock_html() -> str:
                 var armOnGesture = function() {
                     if (isHandlingPop) return;
                     if (exitArmedUntil > 0) clearExitGuard(true);
-                    ensureAndroidCw();
                     if (backDepth < 1 && hasUserActivation()) pushGuardState();
+                    ensureAndroidCw();
                 };
 
                 var isEmbeddedIframe = false;
