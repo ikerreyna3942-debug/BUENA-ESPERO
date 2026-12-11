@@ -2128,7 +2128,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             if not target_furn_bytes:
                 status_slot.error("⚠️ Elige o sube la foto del mueble.")
             else:
-                status_slot.info(f"⏳ Calibrando tela ({spinner_cal_txt}) y generando 3/4 Derecha...")
+                status_slot.info("⏳ Analizando y generando 3/4 Derecha (Nano Banana 3)...")
                 try:
                     copied_furn_files = [
                         resolve_copied_photo_filename(fn, f"mueble_{i + 1}.png")
@@ -2301,7 +2301,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             if err:
                 status_slot.error(err)
             else:
-                status_slot.info(f"⏳ Calibrando escala ({spinner_cal_txt}) y generando {mode_label}...")
+                status_slot.info(f"⏳ Generando {mode_label} (Nano Banana 3)...")
                 try:
                     copied_furn_files = [
                         resolve_copied_photo_filename(fn, f"mueble_{i + 1}.png")

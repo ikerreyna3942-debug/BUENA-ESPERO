@@ -61,6 +61,101 @@ class TestV9(unittest.TestCase):
         self.assertIn("ai_prompt_service_v9", v9_src)
         self.assertNotIn("ai_prompt_service_v8 =", v9_src)
 
+    def test_v1_style_fabric_pack_no_mosaic(self):
+        svc = AIPromptServiceV9()
+        raw_furn = b"FURN_BYTES_123"
+        raw_fab = b"RAW_FABRIC_SWATCH_ORIGINAL"
+        self.assertEqual(svc.build_calibrated_swatch_preview_bytes(raw_fab), raw_fab)
+        pack = svc.build_v8_reference_pack(
+            mode="material",
+            material_mode="fabric_only",
+            furniture_name="SOFA MILAN",
+            furniture_filenames=["sofa_milan.jpg"],
+            furniture_bytes_list=[raw_furn],
+            fabric_label="Lino Arena",
+            fabric_filename="lino_arena.jpg",
+            fabric_bytes=raw_fab,
+        )
+        self.assertEqual(len(pack), 2)
+        self.assertEqual(pack[0]["bytes"], raw_furn)
+        self.assertEqual(pack[1]["bytes"], raw_fab)
+        self.assertEqual(pack[1]["role"], "fabric_swatch")
+        self.assertNotIn("LIENZO_ESCALA", pack[1]["filename"])
+
+    def test_concise_nb3_prompts_all_modes(self):
+        svc = AIPromptServiceV9()
+        raw_furn = b"FURN"
+        raw_fab = b"FAB"
+        raw_wood = b"WOOD"
+
+        res_mat = svc.build_prompts(
+            mode="material",
+            material_mode="fabric_only",
+            furniture_name="SOFA MILAN",
+            furniture_filenames=["sofa_milan.jpg"],
+            furniture_bytes_list=[raw_furn],
+            fabric_label="Lino Arena",
+            fabric_filename="lino_arena.jpg",
+            fabric_bytes=raw_fab,
+            fabric_analysis={"name": "Lino Arena", "color_description": "beige arena", "texture_detail": "woven linen"},
+        )
+        p_mat = res_mat["items"][0]["google_ai_studio"]
+        self.assertLess(len(p_mat), 1600)
+        self.assertIn("GEMINI NANO BANANA 3", p_mat)
+        self.assertIn("97%", p_mat)
+        self.assertIn("casco", p_mat.lower())
+        self.assertIn("#FFFFFF", p_mat)
+        self.assertIn("0%", p_mat)
+        self.assertNotIn("LIENZO_ESCALA", p_mat)
+        self.assertNotIn("196", p_mat)
+
+        res_34 = svc.build_34_derecha_2054_prompts(
+            furniture_name="SOFA MILAN",
+            furniture_filenames=["sofa_milan.jpg"],
+            furniture_bytes_list=[raw_furn],
+            fabric_label="Lino Arena",
+            fabric_filename="lino_arena.jpg",
+            fabric_bytes=raw_fab,
+            wood_label="Parota",
+            wood_filename="parota.jpg",
+        )
+        p_34 = res_34["items"][0]["google_ai_studio"]
+        self.assertLess(len(p_34), 1800)
+        self.assertIn("RIGHT", p_34)
+        self.assertIn("2054x2054", p_34)
+        self.assertIn("0% ground/contact/drop shadows", p_34)
+
+        for m in ("extraer", "hd", "entorno", "plano", "catalogo"):
+            r = svc.build_prompts(
+                mode=m,
+                furniture_name="SOFA MILAN",
+                furniture_filenames=["sofa_milan.jpg"],
+                furniture_bytes_list=[raw_furn],
+                fabric_label="Lino Arena",
+                fabric_filename="lino_arena.jpg",
+                fabric_bytes=raw_fab,
+                wood_label="Parota",
+                wood_filename="parota.jpg",
+                medidas_texto="220 x 95 x 82 cm",
+            )
+            self.assertTrue(r["items"], f"mode={m} returned no items")
+            for it in r["items"]:
+                self.assertLess(len(it["google_ai_studio"]), 1800, f"Prompt too long for mode={m}")
+                self.assertIn("GEMINI NANO BANANA 3", it["google_ai_studio"])
+
+        r_vt = svc.build_prompts(
+            mode="vistas_tela",
+            furniture_name="SOFA MILAN",
+            fabric_label="Lino Arena",
+            fabric_filename="lino_arena.jpg",
+            fabric_bytes=raw_fab,
+            batch_ref_filename="lino_arena.jpg",
+            batch_ref_bytes=raw_fab,
+            batch_views=[("vista_1.jpg", raw_furn), ("vista_2.jpg", raw_furn)],
+        )
+        self.assertEqual(len(r_vt["items"]), 2)
+        self.assertIn("97%", r_vt["items"][0]["google_ai_studio"])
+
 
 if __name__ == "__main__":
     unittest.main()
