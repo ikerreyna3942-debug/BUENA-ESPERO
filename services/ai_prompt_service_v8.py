@@ -3336,7 +3336,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
                 )
                 cal_lbls = _describe_v8_calibration_labels(directives, eff_boost)
                 v8_art: Optional[V8ConditioningArtifacts] = None
-                if fabric_bytes and len(fabric_bytes) >= 64:
+                if getattr(self, "_use_v8_fabric_conditioning_canvas", True) and fabric_bytes and len(fabric_bytes) >= 64:
                     try:
                         v8_art = build_v8_conditioning_canvas(
                             furniture_bytes=primary_bytes,

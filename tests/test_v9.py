@@ -156,6 +156,60 @@ class TestV9(unittest.TestCase):
         self.assertEqual(len(r_vt["items"]), 2)
         self.assertIn("97%", r_vt["items"][0]["google_ai_studio"])
 
+    def test_analyze_all_parallel_no_missing_attrs(self):
+        import io
+        from PIL import Image
+        from services.ai_prompt_service_v9 import AIPromptServiceV9
+
+        svc = AIPromptServiceV9()
+        self.assertFalse(getattr(svc, "_use_v8_fabric_conditioning_canvas", True))
+
+        def _mk_png(rgb):
+            b = io.BytesIO()
+            Image.new("RGB", (64, 64), rgb).save(b, format="PNG")
+            return b.getvalue()
+
+        raw_furn = _mk_png((170, 120, 75))
+        raw_wood = _mk_png((110, 75, 45))
+        raw_fab = _mk_png((200, 195, 185))
+
+        # Must run cleanly without AttributeError even without an API key (Fondo Blanco + full parallel)
+        f_ana, w_ana, t_ana = svc.analyze_all_parallel(
+            furniture_bytes=[raw_furn],
+            wood_bytes=raw_wood,
+            wood_name="parota.jpg",
+            fabric_bytes=raw_fab,
+            fabric_name="lino_arena.jpg",
+            notas_ia="Tipo de mueble: Buro\nMedidas exactas: 60x45x55",
+            api_key="",
+            custom_notes="",
+        )
+        self.assertIsInstance(f_ana, dict)
+        self.assertIsInstance(w_ana, dict)
+        self.assertIsInstance(t_ana, dict)
+        self.assertTrue(t_ana.get("name"))
+
+        # End-to-end Fondo Blanco (extraer) flow matching UI button click
+        f_only, w_none, t_none = svc.analyze_all_parallel(
+            furniture_bytes=[raw_furn],
+            wood_bytes=None,
+            fabric_bytes=None,
+            notas_ia="",
+            api_key="",
+        )
+        self.assertIsInstance(f_only, dict)
+        self.assertIsNone(w_none)
+        self.assertIsNone(t_none)
+        res = svc.build_prompts(
+            mode="extraer",
+            furniture_name="SK8222PORBPNP PAROTA",
+            furniture_analysis=f_only,
+            furniture_filenames=["SK8222PORBPNP PAROTA.jpg"],
+            furniture_bytes_list=[raw_furn],
+        )
+        self.assertEqual(len(res["items"]), 1)
+        self.assertIn("#FFFFFF", res["items"][0]["google_ai_studio"])
+
 
 if __name__ == "__main__":
     unittest.main()

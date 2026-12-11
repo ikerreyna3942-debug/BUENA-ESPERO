@@ -70,6 +70,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
     """Servicio V9: Telas directas estilo V1 + prompts cortos optimizados para Nano Banana 3."""
 
     model_name = NANO_BANANA_3_MODEL
+    _use_v8_fabric_conditioning_canvas = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -148,6 +149,28 @@ class AIPromptServiceV9(AIPromptServiceV8):
             "finish_type": "Matte",
         }
 
+    def analyze_material(
+        self,
+        sample_bytes: bytes,
+        api_key: Optional[str] = None,
+        material_type: str = "auto",
+        sample_name: str = "",
+        boost: Optional[float] = None,
+        custom_notes: str = "",
+    ) -> Dict[str, Any]:
+        """En V9 las telas usan análisis directo estilo App 1 (sin boost CIELAB V8); maderas delegan a V7/V8."""
+        mtype = (material_type or "auto").strip().lower()
+        if any(k in mtype for k in ("fabric", "tela", "textil", "upholstery", "tapiz")):
+            return self.analyze_fabric_v1_style(sample_bytes, sample_name=sample_name, api_key=api_key)
+        return super().analyze_material(
+            sample_bytes,
+            api_key=api_key,
+            material_type=material_type,
+            sample_name=sample_name,
+            boost=boost,
+            custom_notes=custom_notes,
+        )
+
     def analyze_all_parallel(
         self,
         furniture_bytes: Any = None,
@@ -160,44 +183,80 @@ class AIPromptServiceV9(AIPromptServiceV8):
         skip_furniture: bool = False,
         custom_notes: str = "",
         **kwargs: Any,
-    ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
-        """Análisis paralelo V9: mueble y madera en paralelo + tela directa estilo V1 (sin CIELAB boost)."""
+    ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """Análisis paralelo V9: mueble y madera (V7/V8) + tela directa estilo App 1 (sin CIELAB boost)."""
         _ = custom_notes, kwargs
+        try:
+            from services.observability import copy_context_for_thread
+        except Exception:
+            copy_context_for_thread = lambda fn, *a, **kw: (lambda: fn(*a, **kw))  # noqa: E731
+
+        furn_list: Optional[List[bytes]] = None
+        if furniture_bytes:
+            furn_list = [furniture_bytes] if isinstance(furniture_bytes, (bytes, bytearray)) else list(furniture_bytes)
+
         f_ana: Dict[str, Any] = {}
-        w_ana: Dict[str, Any] = {}
-        t_ana: Dict[str, Any] = {}
+        w_ana: Optional[Dict[str, Any]] = None
+        t_ana: Optional[Dict[str, Any]] = None
 
         with ThreadPoolExecutor(max_workers=3) as ex:
             fut_f = (
-                ex.submit(self.analyze_furniture, furniture_bytes, api_key=api_key, notas=notas_ia)
-                if (furniture_bytes and not skip_furniture)
+                ex.submit(
+                    copy_context_for_thread(
+                        self.analyze_furniture_for_enhancement,
+                        furn_list,
+                        api_key,
+                        None,
+                        None,
+                        notas_ia,
+                    )
+                )
+                if (furn_list and not skip_furniture)
                 else None
             )
             fut_w = (
-                ex.submit(self.analyze_wood, wood_bytes, wood_name=wood_name, api_key=api_key)
+                ex.submit(
+                    copy_context_for_thread(
+                        self.analyze_material,
+                        wood_bytes,
+                        api_key,
+                        "wood",
+                        wood_name,
+                    )
+                )
                 if wood_bytes
                 else None
             )
             fut_t = (
-                ex.submit(self.analyze_fabric_v1_style, fabric_bytes, sample_name=fabric_name, api_key=api_key)
+                ex.submit(
+                    copy_context_for_thread(
+                        self.analyze_fabric_v1_style,
+                        fabric_bytes,
+                        fabric_name,
+                        api_key,
+                    )
+                )
                 if fabric_bytes
                 else None
             )
             if fut_f is not None:
                 try:
                     f_ana = fut_f.result() or {}
-                except Exception:
+                except Exception as exc:
+                    print(f"[AIPromptServiceV9] Aviso en análisis paralelo de mueble: {exc}")
                     f_ana = {}
             if fut_w is not None:
                 try:
-                    w_ana = fut_w.result() or {}
-                except Exception:
-                    w_ana = {}
+                    w_ana = fut_w.result()
+                except Exception as exc:
+                    print(f"[AIPromptServiceV9] Aviso en análisis paralelo de madera: {exc}")
+                    w_ana = None
             if fut_t is not None:
                 try:
-                    t_ana = fut_t.result() or {}
-                except Exception:
-                    t_ana = {}
+                    t_ana = fut_t.result()
+                except Exception as exc:
+                    print(f"[AIPromptServiceV9] Aviso en análisis paralelo de tela: {exc}")
+                    t_ana = self.analyze_fabric_v1_style(None, sample_name=fabric_name, api_key=None)
 
         return f_ana, w_ana, t_ana
 
