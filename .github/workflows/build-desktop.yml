@@ -3,8 +3,21 @@ name: Build Desktop Program (Windows & macOS)
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+    paths:
+      - 'main.py'
+      - 'run_desktop_backend.py'
+      - 'modules/**'
+      - 'services/**'
+      - 'packaging/**'
+      - 'desktop/**'
+      - '.github/workflows/build-desktop.yml'
     tags:
       - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -57,6 +70,30 @@ jobs:
           path: |
             desktop/dist/*.exe
             desktop/dist/*.blockmap
+
+      - name: Publish direct 1-click Windows .exe to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SETUP_EXE=$(ls desktop/dist/*Setup*.exe | head -n 1)
+          PORTABLE_EXE=$(ls desktop/dist/*.exe | grep -v "Setup" | head -n 1 || true)
+          cp "$SETUP_EXE" "desktop/dist/Estudio-IA-Prompts-Odoo-Setup.exe"
+          ASSETS=("desktop/dist/Estudio-IA-Prompts-Odoo-Setup.exe")
+          if [ -n "$PORTABLE_EXE" ] && [ -f "$PORTABLE_EXE" ]; then
+            cp "$PORTABLE_EXE" "desktop/dist/Estudio-IA-Prompts-Odoo-Portable.exe"
+            ASSETS+=("desktop/dist/Estudio-IA-Prompts-Odoo-Portable.exe")
+          fi
+          TAG="estudio-ia-windows-latest"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --repo "${{ github.repository }}" \
+              --title "Estudio IA Prompts + Odoo — Windows (.exe)" \
+              --notes "Instalador directo en 1 clic (.exe) para Windows — Estudio IA Prompts V9 + Alta de Odoo."
+          fi
 
   build-macos:
     name: Build macOS (.dmg)

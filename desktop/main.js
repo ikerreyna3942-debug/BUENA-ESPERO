@@ -150,13 +150,22 @@ function spawnBackendAndWait(timeoutMs = 35000) {
 }
 
 function stopBackend() {
-  if (!backendProc || backendProc.killed) return;
-  try {
-    backendProc.kill('SIGTERM');
-  } catch (_e) {
-    try { backendProc.kill(); } catch (_e2) {}
-  }
+  if (!backendProc) return;
+  const proc = backendProc;
+  const pid = proc.pid;
   backendProc = null;
+  if (process.platform === 'win32' && pid) {
+    try {
+      spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      return;
+    } catch (_e) {}
+  }
+  if (proc.killed) return;
+  try {
+    proc.kill('SIGTERM');
+  } catch (_e) {
+    try { proc.kill(); } catch (_e2) {}
+  }
 }
 
 function createSplashWindow() {
