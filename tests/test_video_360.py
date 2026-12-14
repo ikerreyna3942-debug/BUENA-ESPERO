@@ -118,6 +118,8 @@ class TestVideo360PromptService(unittest.TestCase):
 
         ui_src = (REPO_ROOT / "modules" / "prompt_studio_video_360.py").read_text(encoding="utf-8")
         self.assertIn('render_sku_autofill_bar("video360", inline_header=True)', ui_src)
+        self.assertIn("release_drag_only_uploader_guard()", ui_src)
+        self.assertNotIn("inject_drag_only_uploader_guard", ui_src)
         for forbidden in ("GEMINI_API_KEY", "secrets.toml", "api_key_input", "password"):
             self.assertNotIn(forbidden, ui_src)
 

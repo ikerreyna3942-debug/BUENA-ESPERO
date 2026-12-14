@@ -794,6 +794,8 @@ def main():
 
     if st.session_state.get("video360_active", False):
         set_run_context("studio_video_360")
+        from modules.ui_helpers import release_drag_only_uploader_guard
+        release_drag_only_uploader_guard()
         from modules.prompt_studio_video_360 import render_prompt_studio_video_360
         render_prompt_studio_video_360()
         return

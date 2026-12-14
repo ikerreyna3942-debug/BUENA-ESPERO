@@ -14,6 +14,9 @@ datas = [
     (str(REPO_ROOT / "muestras_madera"), "muestras_madera"),
 ]
 
+if (REPO_ROOT / ".streamlit").is_dir():
+    datas.append((str(REPO_ROOT / ".streamlit"), ".streamlit"))
+
 if (REPO_ROOT / ".env.example").is_file():
     datas.append((str(REPO_ROOT / ".env.example"), "."))
 

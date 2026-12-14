@@ -112,6 +112,16 @@ def _build_streamlit_args(main_script: Path, host: str, port: int) -> List[str]:
         "false",
         "--server.fileWatcherType",
         "none",
+        "--server.enableCORS",
+        "false",
+        "--server.enableXsrfProtection",
+        "false",
+        "--server.enableWebsocketCompression",
+        "false",
+        "--server.maxUploadSize",
+        "200",
+        "--server.maxMessageSize",
+        "200",
     ]
 
 

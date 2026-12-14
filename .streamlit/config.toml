@@ -11,8 +11,8 @@ fileWatcherType = "none"
 enableCORS = false
 enableXsrfProtection = false
 enableWebsocketCompression = false
-maxMessageSize = 50
-maxUploadSize = 50
+maxMessageSize = 200
+maxUploadSize = 200
 
 [runner]
 fastReruns = true

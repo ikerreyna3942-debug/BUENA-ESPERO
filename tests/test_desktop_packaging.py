@@ -131,6 +131,25 @@ class TestDesktopPackagingAndPhotos(unittest.TestCase):
         self.assertIn("apple-mobile-web-app-capable", mobile_html)
         self.assertIn("safe-area-inset-top", mobile_html)
 
+    def test_desktop_upload_flags_config_and_drag_drop_guard(self) -> None:
+        args = run_desktop_backend._build_streamlit_args(REPO_ROOT / "main.py", "127.0.0.1", 8501)
+        joined = " ".join(args)
+        self.assertIn("--server.enableCORS false", joined)
+        self.assertIn("--server.enableXsrfProtection false", joined)
+        self.assertIn("--server.enableWebsocketCompression false", joined)
+        self.assertIn("--server.maxUploadSize 200", joined)
+        self.assertIn("--server.maxMessageSize 200", joined)
+
+        spec_src = (REPO_ROOT / "packaging" / "estudio_ia_backend.spec").read_text(encoding="utf-8")
+        self.assertIn('".streamlit"', spec_src)
+
+        electron_main = (REPO_ROOT / "desktop" / "main.js").read_text(encoding="utf-8")
+        self.assertIn("will-navigate", electron_main)
+
+        nsh = (REPO_ROOT / "desktop" / "installer.nsh").read_text(encoding="utf-8")
+        self.assertIn("Estudio IA Prompts Odoo.exe", nsh)
+        self.assertIn("estudio_ia_backend.exe", nsh)
+
 
 if __name__ == "__main__":
     unittest.main()

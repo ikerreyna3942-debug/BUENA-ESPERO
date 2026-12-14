@@ -214,6 +214,29 @@ function createMainWindow(targetUrl) {
     return { action: 'deny' };
   });
 
+  // Evita que soltar una foto ligeramente fuera de un dropzone navegue la ventana a file://
+  const allowedOrigin = (() => {
+    try {
+      return new URL(targetUrl).origin;
+    } catch (_e) {
+      return '';
+    }
+  })();
+  mainWindow.webContents.on('will-navigate', (event, navUrl) => {
+    try {
+      const parsed = new URL(navUrl);
+      if (allowedOrigin && parsed.origin === allowedOrigin) {
+        return;
+      }
+      event.preventDefault();
+      if (/^https?:$/i.test(parsed.protocol)) {
+        shell.openExternal(navUrl);
+      }
+    } catch (_e) {
+      event.preventDefault();
+    }
+  });
+
   function triggerDesktopBack() {
     if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents) return;
     const js = '(function(){try{return typeof window.__buenaHandleNativeBack==="function"?String(window.__buenaHandleNativeBack("desktop_back")||""):"";}catch(e){return "";}})()';
