@@ -1303,7 +1303,7 @@ class TestUIRulesSilentEnvAndRouting(unittest.TestCase):
 
         main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn('"📦 Alta de Odoo"', main_src)
-        self.assertIn('st.columns([1.15, 0.72, 3.13], vertical_alignment="center")', main_src)
+        self.assertIn('st.columns([1.05, 1.38, 2.57], vertical_alignment="center")', main_src)
         self.assertLessEqual(main_src.count('st.session_state["unified_active_app"] ='), 2)
         self.assertNotIn('startswith("AIza")', main_src)
 
