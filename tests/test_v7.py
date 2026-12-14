@@ -55,12 +55,12 @@ d_3d = v7.parse_dimensions("MESA", "authentic 3D geometry 138 cm frente")
 check("'3D' no se lee como medida", d_3d["depth_cm"] is None)
 check("compose", v7.compose_dimensions_text(80, 4, 120, 0) == "80 cm frente x 4 cm fondo x 120 cm alto")
 
-# 2. Catálogo 7 vistas y anclaje dinámico (sin choque de Image 2 cuando hay madera!)
+# 2. Catálogo 7 vistas en 1 solo prompt maestro sobre fondo blanco #FFFFFF
 r = build("catalogo", "MESA DE CENTRO", "138 cm frente x 70 cm fondo x 38 cm alto")
-check("catalogo: 7 items en orden", [i["id"] for i in r["items"]] == VIEW_IDS)
+check("catalogo: 1 solo prompt maestro", len(r["items"]) == 1 and r["items"][0]["id"] == "catalogo_7_vistas")
 check("catalogo: maestro AIS rotacion", "CRITICAL ROTATION RULE" in r["master_ais"])
-check("catalogo: vista 1 sin ancla", not r["items"][0]["needs_anchor"])
-check("catalogo: vista 2 con ancla Image 2 (sin madera)", r["items"][1]["needs_anchor"] and "Image 2 (APPROVED VISTA 1 ANCHOR" in r["items"][1]["google_ai_studio"])
+check("catalogo: todas las 7 vistas en 1 prompt #FFFFFF", "Vista 1" in r["master_ais"] and "Vista 7" in r["master_ais"] and "#FFFFFF" in r["master_ais"])
+check("catalogo: bloqueo sin modificar textura/color/geometria", "DO NOT modify the furniture's texture" in r["master_ais"])
 
 r_with_wood = build(
     "catalogo",
@@ -69,15 +69,16 @@ r_with_wood = build(
     wood_label="PAROTA SKANOR",
     wood_analysis={"name": "PAROTA SKANOR", "color_description": "warm parota brown", "texture_detail": "natural grain", "light_interaction": "satin"},
 )
-v2_ais = r_with_wood["items"][1]["google_ai_studio"]
-check("con madera: Image 2 es madera y Image 3 es ancla Vista 1", "Image 2 (WOOD SAMPLE" in v2_ais and "Image 3 (APPROVED VISTA 1 ANCHOR" in v2_ais)
-check("con madera: attachment_guide exacto", any("Image 2: Muestra de madera" in g for g in r_with_wood["items"][1]["attachment_guide"]))
+v_wood_ais = r_with_wood["items"][0]["google_ai_studio"]
+check("con madera: Image 2 es madera en 7 vistas", "Image 2 (WOOD SAMPLE" in v_wood_ais)
+check("con madera: attachment_guide exacto", any("Image 2: Muestra de madera" in g for g in r_with_wood["items"][0]["attachment_guide"]))
 
 # 3. Plano técnico CAD y Espejo
-check("catalogo: plano con cotas exactas", "Alto: 38 cm" in r["items"][5]["google_ai_studio"] and "Ancho: 138 cm" in r["items"][5]["google_ai_studio"])
+check("catalogo: plano con cotas exactas", "Alto: 38 cm" in r["master_ais"] and "Ancho: 138 cm" in r["master_ais"])
 r_mir = build("catalogo", "ESPEJO", "80 cm frente x 4 cm fondo x 120 cm alto")
-check("espejo: grosor en plano", "Grosor: 4 cm" in r_mir["items"][5]["google_ai_studio"])
-check("espejo vista 7: muro/recibidor sin sofa forzado", "wall-mounted mirror" in r_mir["items"][6]["google_ai_studio"] and "curved modern sofa" not in r_mir["items"][6]["google_ai_studio"])
+check("espejo: grosor en plano", "Grosor: 4 cm" in r_mir["master_ais"])
+r_mir_env = build("entorno", "ESPEJO", "80 cm frente x 4 cm fondo x 120 cm alto")
+check("espejo entorno: muro/recibidor sin sofa forzado", "wall-mounted mirror" in r_mir_env["items"][0]["google_ai_studio"] and "curved modern sofa" not in r_mir_env["items"][0]["google_ai_studio"])
 
 # 4. Todas las 11 vistas sueltas
 for vid in ALL_SINGLE_VIEWS:
@@ -142,8 +143,8 @@ check(
     and "97%" in rm_fab["items"][0]["google_ai_studio"],
 )
 
-# 10. Botón directo: 3/4 mirando a la derecha · fondo blanco · 0% sombras · 2054x2054
-r_34_2054 = v7.build_34_derecha_2054_prompts(
+# 10. Botón directo: 3/4 mirando a la izquierda · contemplando prompt principal · fondo blanco · 0% sombras · 2054x2054
+r_34_2054 = v7.build_34_izquierda_2054_prompts(
     furniture_name="SILLON_PRUEBA",
     tipo_mueble="SILLON",
     medidas_texto="85 cm frente x 88 cm fondo x 78 cm alto",
@@ -154,11 +155,15 @@ r_34_2054 = v7.build_34_derecha_2054_prompts(
         "texture_detail": "fine linen weave",
         "light_interaction": "matte",
     },
+    active_mode="material",
+    material_mode="fabric_only",
+    main_prompt_context="Keep exact sand linen weave on full shell",
 )
 p_34 = r_34_2054["items"][0]["google_ai_studio"]
 check(
-    "boton 3/4 derecha 2054x2054 sin sombras + tela en casco",
-    "FACING TOWARD THE RIGHT" in p_34
+    "boton 3/4 izquierda 2054x2054 sin sombras + tela en casco + prompt principal",
+    "FACING TOWARD THE LEFT" in p_34
+    and "MAIN PROMPT CONTEXT" in p_34
     and "2054 x 2054" in p_34
     and "#FFFFFF" in p_34
     and "0% ground shadow" in p_34
@@ -723,19 +728,16 @@ _r_cat_names = v7.build_prompts(
 )
 _v1_ais = _r_cat_names["items"][0]["google_ai_studio"]
 _v1_dal = _r_cat_names["items"][0]["chatgpt_dalle3"]
-_bp_ais = _r_cat_names["items"][5]["google_ai_studio"]
-_env_ais = _r_cat_names["items"][6]["google_ai_studio"]
 check(
-    "catalogo y maestro incrustan nombres exactos de fotos copiadas (multi-ángulo + madera + tela + plano + entorno + ChatGPT)",
-    'FILE: "SILLON ANKARA BEIGE.jpg"' in _v1_ais
+    "catalogo y maestro incrustan nombres exactos de fotos copiadas (multi-ángulo + madera + tela + ChatGPT)",
+    len(_r_cat_names["items"]) == 1
+    and 'FILE: "SILLON ANKARA BEIGE.jpg"' in _v1_ais
     and 'Image 2 (ADDITIONAL FURNITURE ANGLE · FILE: "SILLON ANKARA PERFIL.jpg")' in _v1_ais
     and 'Image 3 (WOOD SAMPLE GROUND TRUTH · FILE: "PAROTA NATURAL.jpg")' in _v1_ais
     and 'Image 4 (FABRIC SWATCH GROUND TRUTH · FILE: "BOUCLE MARFIL.jpg")' in _v1_ais
     and "PHOTO IDENTIFICATION RULE:" in _v1_ais
     and 'Image 1 = "SILLON ANKARA BEIGE.jpg"' in _v1_dal
     and 'Image 4 = "BOUCLE MARFIL.jpg"' in _v1_dal
-    and 'FILE: "SILLON ANKARA BEIGE.jpg"' in _bp_ais
-    and 'FILE: "SILLON ANKARA BEIGE.jpg"' in _env_ais
     and 'FILE: "SILLON ANKARA BEIGE.jpg"' in _r_cat_names["master_ais"]
     and 'Image 1 = "SILLON ANKARA BEIGE.jpg"' in _r_cat_names["master_dal"]
     and 'SILLON ANKARA BEIGE.jpg' in _r_cat_names["items"][0]["attachment_guide"][0],
@@ -1342,11 +1344,11 @@ _thumbs_hd_tela = build_ordered_photo_thumbs_v7(
     batch_views_files=[],
 )
 check(
-    "HD 8K permite mejorar directamente una Tela o Madera seleccionada sin exigir foto de mueble",
+    "HD 8K permite mejorar directamente una Tela o Madera seleccionada sin exigir foto de mueble y usa fondo blanco en muebles",
     len(_thumbs_hd_tela) == 1
     and _thumbs_hd_tela[0][0] == "LINO BEIGE.png"
     and "Image 1 · Tela" in _thumbs_hd_tela[0][2]
-    and "white_bg_enabled=(mode != \"hd\")" in _v7_src,
+    and "white_bg_enabled=(not bool(hd_swatch_hint))" in _v7_src,
 )
 
 # 20.10 Fidelidad quirúrgica de telas en V7 (figuras/patrones, colores sin compresión y 0% contaminación del tapiz viejo)

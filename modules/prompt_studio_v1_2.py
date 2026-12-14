@@ -53,7 +53,7 @@ def _clear_v12_form() -> None:
         "sku_last_searched_v12",
     )
     for k in list(st.session_state.keys()):
-        if k.startswith(prefixes) or k in ("v12_result",):
+        if k.startswith(prefixes) or k in ("v12_result", "v12_last_main_prompt"):
             st.session_state.pop(k, None)
     st.session_state["_v12_reset_sku_widgets"] = True
     st.session_state["clear_key_v12"] = int(st.session_state.get("clear_key_v12", 0)) + 1
@@ -461,7 +461,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 )
             with b_34:
                 btn_34_clicked = st.button(
-                    "↘️ 3/4 Derecha",
+                    "↙️ 3/4 Izquierda",
                     use_container_width=True,
                     key=f"v12_btn_34_{ck}",
                 )
@@ -502,7 +502,9 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                             fa = fut_fa.result() if fut_fa is not None else None
                             wa = fut_wa.result() if fut_wa is not None else None
                         if btn_34_clicked:
-                            res = ai_prompt_service_v1_2.build_34_derecha_2048_prompts(
+                            prev_main = st.session_state.get("v12_last_main_prompt") or {}
+                            prev_main_txt = str(prev_main.get("prompt") or "") if isinstance(prev_main, dict) else ""
+                            res = ai_prompt_service_v1_2.build_34_izquierda_2048_prompts(
                                 furniture_name=furn_display,
                                 furniture_analysis=ma,
                                 fabric_name=fab_names[0] if fab_names else "",
@@ -516,6 +518,9 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                                 medidas_texto=medidas_final,
                                 tipo_mueble=tipo,
                                 notas_usuario=notas.strip(),
+                                active_mode=mode,
+                                lugar_casa=lugar_casa,
+                                main_prompt_context=prev_main_txt,
                             )
                         else:
                             res = ai_prompt_service_v1_2.generate_mode_prompts(
@@ -535,6 +540,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                                 lugar_casa=lugar_casa,
                                 notas_usuario=notas.strip(),
                             )
+                            first_main_p = (res.get("items") or [{}])[0].get("google_ai_studio") or ""
+                            st.session_state["v12_last_main_prompt"] = {
+                                "mode": mode,
+                                "furniture_name": furn_display,
+                                "prompt": first_main_p,
+                            }
                         res["gen_id"] = int(st.session_state.get("v12_gen_seq", 0)) + 1
                         st.session_state["v12_gen_seq"] = res["gen_id"]
                         st.session_state["v12_result"] = res

@@ -668,14 +668,14 @@ def main():
                 flex: 1 1 100% !important;
                 box-sizing: border-box !important;
             }
-            /* Encabezado superior: App + Versión lado a lado en 1 fila, links debajo en 1 tira deslizable */
+            /* Encabezado superior: App + Versión/Video 360° lado a lado en 1 fila, links debajo en 1 tira deslizable */
             div[data-testid="stHorizontalBlock"]:has(.top-nav-links) > div[data-testid="stColumn"]:nth-child(1) {
                 min-width: 0 !important;
-                flex: 1.35 1 52% !important;
+                flex: 1 1 40% !important;
             }
             div[data-testid="stHorizontalBlock"]:has(.top-nav-links) > div[data-testid="stColumn"]:nth-child(2) {
                 min-width: 0 !important;
-                flex: 0.85 1 36% !important;
+                flex: 1.4 1 56% !important;
             }
             div[data-testid="stHorizontalBlock"]:has(.top-nav-links) > div[data-testid="stColumn"]:nth-child(3) {
                 min-width: 100% !important;
@@ -687,7 +687,7 @@ def main():
                 min-width: 0 !important;
                 flex: 1 1 calc(50% - 4px) !important;
             }
-            /* Fila de 3 botones / 3 controles compactos (ej. 🚀 Modo · ↘️ 3/4 Derecha · 🗑️ Borrar): 1 sola línea */
+            /* Fila de 3 botones / 3 controles compactos (ej. 🚀 Modo · ↙️ 3/4 Izquierda · 🗑️ Borrar): 1 sola línea */
             div[data-testid="stColumn"] div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"]:nth-child(3):last-child),
             div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"]:nth-child(3):last-child) {
                 flex-wrap: nowrap !important;
@@ -704,6 +704,12 @@ def main():
     )
     components.html(get_zoom_lock_html(), height=0)
 
+    def _on_version_change() -> None:
+        st.session_state["video360_active"] = False
+
+    def _toggle_video360_mode() -> None:
+        st.session_state["video360_active"] = not bool(st.session_state.get("video360_active", False))
+
     _APP_OPTIONS = ("🤖 Prompts + IA", "📦 Alta de Odoo", "🚀 Alta de Fotos")
     pending_app = st.session_state.pop("_pending_active_app", None)
     if pending_app in _APP_OPTIONS:
@@ -711,7 +717,7 @@ def main():
     if st.session_state.get("unified_active_app") not in _APP_OPTIONS:
         st.session_state["unified_active_app"] = "🤖 Prompts + IA"
 
-    c_app, c_ver, c_links = st.columns([1.15, 0.72, 3.13], vertical_alignment="center")
+    c_app, c_ver, c_links = st.columns([1.05, 1.38, 2.57], vertical_alignment="center")
     with c_app:
         active_app = st.selectbox(
             "App:",
@@ -724,13 +730,25 @@ def main():
             _valid_versions = ["🍌 V9 · NB3", "🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]
             if st.session_state.get("sidebar_version") not in _valid_versions:
                 st.session_state["sidebar_version"] = "🍌 V9 · NB3"
-            ver_raw = st.selectbox(
-                "Versión:",
-                _valid_versions,
-                index=0,
-                key="sidebar_version",
-                label_visibility="collapsed",
-            )
+            c_v_sel, c_v_vid = st.columns([1.0, 0.95], gap="small", vertical_alignment="center")
+            with c_v_sel:
+                ver_raw = st.selectbox(
+                    "Versión:",
+                    _valid_versions,
+                    index=0,
+                    key="sidebar_version",
+                    on_change=_on_version_change,
+                    label_visibility="collapsed",
+                )
+            with c_v_vid:
+                is_vid_active = bool(st.session_state.get("video360_active", False))
+                st.button(
+                    "🎬 Video 360°",
+                    type="primary" if is_vid_active else "secondary",
+                    use_container_width=True,
+                    key="btn_video_360_mode",
+                    on_click=_toggle_video360_mode,
+                )
             version = (
                 "V9" if "V9" in ver_raw
                 else "V8" if "V8" in ver_raw
@@ -772,6 +790,12 @@ def main():
         release_drag_only_uploader_guard()
         from modules.alta_fotos_hub import render_alta_fotos_hub
         render_alta_fotos_hub()
+        return
+
+    if st.session_state.get("video360_active", False):
+        set_run_context("studio_video_360")
+        from modules.prompt_studio_video_360 import render_prompt_studio_video_360
+        render_prompt_studio_video_360()
         return
 
     if version == "V9":

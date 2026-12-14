@@ -109,7 +109,7 @@ class TestV9(unittest.TestCase):
         self.assertNotIn("LIENZO_ESCALA", p_mat)
         self.assertNotIn("196", p_mat)
 
-        res_34 = svc.build_34_derecha_2054_prompts(
+        res_34 = svc.build_34_izquierda_2054_prompts(
             furniture_name="SOFA MILAN",
             furniture_filenames=["sofa_milan.jpg"],
             furniture_bytes_list=[raw_furn],
@@ -118,10 +118,15 @@ class TestV9(unittest.TestCase):
             fabric_bytes=raw_fab,
             wood_label="Parota",
             wood_filename="parota.jpg",
+            active_mode="material",
+            material_mode="dual",
+            main_prompt_context="Keep matte parota legs and beige bouclé cushions",
         )
         p_34 = res_34["items"][0]["google_ai_studio"]
-        self.assertLess(len(p_34), 1800)
-        self.assertIn("RIGHT", p_34)
+        self.assertLess(len(p_34), 2400)
+        self.assertIn("FACING TOWARD THE LEFT", p_34)
+        self.assertIn("MAIN PROMPT CONTEXT", p_34)
+        self.assertIn("Keep matte parota legs", p_34)
         self.assertIn("2054x2054", p_34)
         self.assertIn("0% ground/contact/drop shadows", p_34)
 
@@ -137,11 +142,36 @@ class TestV9(unittest.TestCase):
                 wood_label="Parota",
                 wood_filename="parota.jpg",
                 medidas_texto="220 x 95 x 82 cm",
+                notas_usuario="cojines sueltos",
             )
-            self.assertTrue(r["items"], f"mode={m} returned no items")
+            self.assertEqual(len(r["items"]), 1, f"mode={m} should return 1 prompt item")
+            max_len = 3800 if m == "catalogo" else 2500
             for it in r["items"]:
-                self.assertLess(len(it["google_ai_studio"]), 1800, f"Prompt too long for mode={m}")
+                self.assertLess(len(it["google_ai_studio"]), max_len, f"Prompt too long for mode={m}")
                 self.assertIn("GEMINI NANO BANANA 3", it["google_ai_studio"])
+            if m == "hd":
+                p_hd = r["items"][0]["google_ai_studio"]
+                self.assertIn("#FFFFFF", p_hd)
+                self.assertIn("220 x 95 x 82 cm", p_hd)
+                self.assertIn("CONFIGURATION & SPECS", p_hd)
+                self.assertIn("cojines sueltos", p_hd)
+            elif m == "catalogo":
+                p_cat = r["items"][0]["google_ai_studio"]
+                self.assertIn("#FFFFFF", p_cat)
+                self.assertIn("Vista 1", p_cat)
+                self.assertIn("Vista 7", p_cat)
+                self.assertIn("foto", p_cat.lower())
+                self.assertIn("NO COLLAGE", p_cat)
+
+        r_cat_orig = svc.build_prompts(
+            mode="catalogo",
+            furniture_name="SOFA MILAN",
+            furniture_filenames=["sofa_milan.jpg"],
+            furniture_bytes_list=[raw_furn],
+            medidas_texto="220 x 95 x 82 cm",
+        )
+        self.assertEqual(len(r_cat_orig["items"]), 1)
+        self.assertIn("DO NOT modify the furniture's texture", r_cat_orig["items"][0]["google_ai_studio"])
 
         r_vt = svc.build_prompts(
             mode="vistas_tela",

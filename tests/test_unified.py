@@ -40,17 +40,16 @@ check("'3D' no se lee como medida", d["depth_cm"] is None)
 check("compose", ups.compose_dimensions_text(80, 4, 120, 0) == "80 cm frente x 4 cm fondo x 120 cm alto")
 check("compose decimales", ups.compose_dimensions_text(80.5, 0, 45, 0) == "80.5 cm frente x 45 cm alto")
 r_round = build("catalogo", "MESA AUXILIAR", "D. 46 cm x 44 cm alto")
-check("catalogo mesa redonda incluye diam 46", "46" in r_round["items"][5]["google_ai_studio"])
+check("catalogo mesa redonda incluye diam 46", "46" in r_round["items"][0]["google_ai_studio"])
 
-# --- catalogo
+# --- catalogo (1 solo prompt maestro para las 7 vistas en fondo blanco #FFFFFF)
 r = build("catalogo", "MESA DE CENTRO", "138 cm frente x 70 cm fondo x 38 cm alto")
-ids = [i["id"] for i in r["items"]]
-check("catalogo: 7 items en orden", ids == ups.VIEW_IDS)
+check("catalogo: 1 solo prompt maestro", len(r["items"]) == 1 and r["items"][0]["id"] == "catalogo_7_vistas")
 check("catalogo: maestro AIS", "CRITICAL ROTATION RULE" in r["master_ais"])
-check("catalogo: vista 2 con ancla", "ANCHOR IMAGE" in r["items"][1]["google_ai_studio"])
-check("catalogo: vista 1 sin ancla", "ANCHOR IMAGE" not in r["items"][0]["google_ai_studio"])
-check("catalogo: plano con medidas", "Alto: 38" in r["items"][5]["google_ai_studio"])
-check("catalogo: checklist en todas", all(i["checklist"] for i in r["items"]))
+check("catalogo: todas las 7 vistas en 1 prompt", "Vista 1" in r["master_ais"] and "Vista 7" in r["master_ais"])
+check("catalogo: plano con medidas en prompt maestro", "Alto: 38" in r["master_ais"])
+check("catalogo: sin modificar textura/color/geometria", "DO NOT modify the furniture's texture" in r["master_ais"])
+check("catalogo: checklist en item", bool(r["items"][0]["checklist"]))
 check("catalogo (mesa): sigue hablando de tabletop", "tabletop" in r["master_ais"])
 
 # --- espejo
@@ -71,6 +70,9 @@ check("plano: 1 item", len(r["items"]) == 1 and r["items"][0]["id"] == "vista_pl
 for m in ("extraer", "hd"):
     r = build(m, "MESA", "100 cm frente x 50 cm fondo x 45 cm alto")
     check(f"{m}: prompt no vacio", len(r["items"]) == 1 and len(r["items"][0]["google_ai_studio"]) > 100)
+    if m == "hd":
+        p_hd = r["items"][0]["google_ai_studio"]
+        check("hd: fondo blanco + configuracion + medidas", "#FFFFFF" in p_hd and "CONFIGURATION & DIMENSIONS" in p_hd and "100 cm frente" in p_hd)
 for mm in ("wood_only", "fabric_only", "dual"):
     r = build("material", "SILLA", "50 cm frente x 50 cm fondo x 90 cm alto", material_mode=mm)
     check(f"material {mm}: prompt no vacio", len(r["items"][0]["google_ai_studio"]) > 100)

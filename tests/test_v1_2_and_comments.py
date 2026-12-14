@@ -93,15 +93,45 @@ class TestV1_2AndCommentIntegrator(unittest.TestCase):
                     f"Modo {mode} debe bloquear explícitamente color/textura/geometría de tela",
                 )
 
-    def test_34_derecha_2048_has_all_mandatory_rules(self) -> None:
-        res = ai_prompt_service_v1_2.build_34_derecha_2048_prompts(furniture_name="SOFA_CAPRI")
+    def test_34_izquierda_2048_has_all_mandatory_rules(self) -> None:
+        res = ai_prompt_service_v1_2.build_34_izquierda_2048_prompts(
+            furniture_name="SOFA_CAPRI",
+            active_mode="hd",
+            medidas_texto="210x90x80 cm",
+            main_prompt_context="Restore crisp weave on pure white",
+        )
         self.assertEqual(res["target_px"], 2048)
         prompt = res["items"][0]["google_ai_studio"]
-        self.assertIn("FACING TOWARD THE RIGHT", prompt)
+        self.assertIn("FACING TOWARD THE LEFT", prompt)
+        self.assertIn("MAIN PROMPT CONTEXT", prompt)
+        self.assertIn("Restore crisp weave", prompt)
         self.assertIn("2048 x 2048", prompt)
         self.assertIn("#FFFFFF", prompt)
         self.assertIn("ZERO PINK FILTER", prompt)
         self.assertIn("DO NOT modify the fabric color, fabric texture, or geometry", prompt)
+
+        res_7 = ai_prompt_service_v1_2.generate_mode_prompts(
+            mode="vistas_360",
+            furniture_name="SOFA_CAPRI",
+            medidas_texto="210x90x80 cm",
+        )
+        self.assertEqual(len(res_7["items"]), 1)
+        p7 = res_7["items"][0]["google_ai_studio"]
+        self.assertIn("Vista 1", p7)
+        self.assertIn("Vista 7", p7)
+        self.assertIn("#FFFFFF", p7)
+        self.assertIn("DO NOT modify the fabric color, fabric texture, or geometry", p7)
+
+        res_hd = ai_prompt_service_v1_2.generate_mode_prompts(
+            mode="hd",
+            furniture_name="SOFA_CAPRI",
+            medidas_texto="210x90x80 cm",
+            notas_usuario="patas nogal",
+        )
+        p_hd = res_hd["items"][0]["google_ai_studio"]
+        self.assertIn("#FFFFFF", p_hd)
+        self.assertIn("CONFIGURATION & DIMENSIONS", p_hd)
+        self.assertIn("210x90x80 cm", p_hd)
 
     def test_format_image_2048_white_outputs_exact_2048_square(self) -> None:
         buf = io.BytesIO()

@@ -1093,6 +1093,7 @@ def _clear_v7_form(ck: int) -> None:
     """Limpia fotos, SKU, notas y salida SIN cambiar el modo ni sub-opción activa."""
     clear_prefixes = (
         "v7_result",
+        "v7_last_main_prompt",
         "v7_last_photo_stem",
         "v7_last_sku",
         "v7_notas_",
@@ -1579,7 +1580,7 @@ div[data-baseweb="popover"] > div {
             )
 
             # 3 BOTONES CON SENTIDO CLARO:
-            # 1) Generar el modo elegido arriba | 2) 3/4 Derecha sin sombra (2054) | 3) Borrar (sin mover el modo)
+            # 1) Generar el modo elegido arriba | 2) 3/4 Izquierda contemplando prompt principal (2054) | 3) Borrar (sin mover el modo)
             b_go, b_34, b_clr = st.columns([1.15, 1.25, 0.95], gap="small")
             with b_go:
                 go = st.button(
@@ -1589,8 +1590,8 @@ div[data-baseweb="popover"] > div {
                     key=f"v7_btn_go_{ck}",
                 )
             with b_34:
-                btn_34_der = st.button(
-                    "↘️ 3/4 Derecha",
+                btn_34_izq = st.button(
+                    "↙️ 3/4 Izquierda",
                     use_container_width=True,
                     key=f"v7_btn_34_{ck}",
                 )
@@ -1620,14 +1621,14 @@ div[data-baseweb="popover"] > div {
 
             _render_mini_thumbs(thumbs, key_prefix=f"v7_{ck}")
 
-        # ------------------------------------------------------------------ BOTÓN 2: 3/4 DERECHA · BLANCO SIN SOMBRA · 2054×2054
-        if btn_34_der:
+        # ------------------------------------------------------------------ BOTÓN 2: 3/4 IZQUIERDA · CONTEMPLANDO PROMPT PRINCIPAL · 2054×2054
+        if btn_34_izq:
             target_furn_bytes = m_bytes or ([batch_views_files[0][1]] if batch_views_files else [])
             target_furn_names = m_names or ([batch_views_files[0][0]] if batch_views_files else [])
             if not target_furn_bytes:
                 status_slot.error("⚠️ Elige o sube la foto del mueble.")
             else:
-                status_slot.info("⏳ Analizando foto y generando 3/4 Derecha...")
+                status_slot.info("⏳ Analizando foto y generando 3/4 Izquierda...")
                 try:
                     copied_furn_files = [
                         resolve_copied_photo_filename(fn, f"mueble_{i + 1}.png")
@@ -1652,7 +1653,9 @@ div[data-baseweb="popover"] > div {
                         fabric_name=copied_fabric_file or fabric_name,
                         notas_ia=notas_ia,
                     )
-                    res = ai_prompt_service_v7.build_34_derecha_2054_prompts(
+                    prev_main = st.session_state.get("v7_last_main_prompt") or {}
+                    prev_main_txt = str(prev_main.get("prompt") or "") if isinstance(prev_main, dict) else ""
+                    res = ai_prompt_service_v7.build_34_izquierda_2054_prompts(
                         furniture_name=name,
                         furniture_analysis=f_ana,
                         wood_analysis=w_ana,
@@ -1665,6 +1668,10 @@ div[data-baseweb="popover"] > div {
                         furniture_filenames=copied_furn_files,
                         wood_filename=copied_wood_file,
                         fabric_filename=copied_fabric_file,
+                        active_mode=mode,
+                        material_mode=material_mode,
+                        lugar_casa=lugar_casa,
+                        main_prompt_context=prev_main_txt,
                     )
 
                     ref_imgs = [
@@ -1687,7 +1694,7 @@ div[data-baseweb="popover"] > div {
                         st.session_state["v7_last_sku"] = sku_code
                     st.session_state["v7_result"] = res
                     status_slot.empty()
-                    st.toast(f"✅ Prompt 3/4 Derecha listo: {name}")
+                    st.toast(f"✅ Prompt 3/4 Izquierda listo: {name}")
                 except Exception as e:  # noqa: BLE001
                     status_slot.error(f"❌ {e}")
 
@@ -1798,7 +1805,7 @@ div[data-baseweb="popover"] > div {
                         material_mode=material_mode,
                         wood_label=eff_wood_name,
                         fabric_label=eff_fabric_name,
-                        white_bg_enabled=(mode != "hd"),
+                        white_bg_enabled=(not bool(hd_swatch_hint)),
                         classic_numbering=False,
                         batch_ref_bytes=batch_ref,
                         batch_views=copied_batch_views,
@@ -1828,6 +1835,12 @@ div[data-baseweb="popover"] > div {
                     st.session_state["v7_last_photo_stem"] = name
                     if sku_code:
                         st.session_state["v7_last_sku"] = sku_code
+                    first_main_p = (res.get("items") or [{}])[0].get("google_ai_studio") or res.get("master_ais") or ""
+                    st.session_state["v7_last_main_prompt"] = {
+                        "mode": mode,
+                        "furniture_name": name,
+                        "prompt": first_main_p,
+                    }
                     st.session_state["v7_result"] = res
                     status_slot.empty()
                     st.toast(f"✅ Prompts listos ({mode_label}): {name}")
@@ -1843,7 +1856,7 @@ div[data-baseweb="popover"] > div {
             if not res:
                 st.caption(
                     f"👈 Elige carpeta (**RENDER**, **Cotización** o **SM S Mueblería**) o abre **🔍 Buscar foto**, "
-                    f"copia la imagen original con **🖼️ Copiar foto** y pulsa **🚀 {mode_label}** o **↘️ 3/4 Derecha**."
+                    f"copia la imagen original con **🖼️ Copiar foto** y pulsa **🚀 {mode_label}** o **↙️ 3/4 Izquierda**."
                 )
                 return
 

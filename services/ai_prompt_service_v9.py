@@ -756,34 +756,82 @@ class AIPromptServiceV9(AIPromptServiceV8):
         items: List[Dict[str, Any]] = []
 
         if mode == "catalogo":
-            for idx_v, vid in enumerate(VIEW_IDS, start=1):
-                v_pack = (
-                    self.build_v8_reference_pack(
-                        mode="plano",
-                        furniture_name=furniture_name,
-                        furniture_filenames=furniture_filenames,
-                        furniture_bytes_list=furniture_bytes_list,
-                    )
-                    if vid == "vista_plano_tecnico"
-                    else pack
+            f_slot = self._find_slot(pack, "fabric_swatch")
+            w_slot = self._find_slot(pack, "wood_swatch")
+            fab_line = self._short_fabric_block(f_slot, fa, fabric_label) if f_slot else ""
+            wood_line = self._short_wood_block(w_slot, wa, wood_label) if w_slot else ""
+            dims_bp: List[str] = []
+            if profile.get("diam_cm"):
+                dims_bp.append(f"Diámetro Ø: {self._fmt_num(profile['diam_cm'])} cm")
+            if profile.get("height_cm"):
+                dims_bp.append(f"Alto: {self._fmt_num(profile['height_cm'])} cm")
+            if profile.get("width_cm"):
+                dims_bp.append(f"Ancho: {self._fmt_num(profile['width_cm'])} cm")
+            if profile.get("depth_cm"):
+                dims_bp.append(f"{'Grosor' if profile['category'] == 'mirror' else 'Fondo'}: {self._fmt_num(profile['depth_cm'])} cm")
+            dims_summary_txt = ", ".join(dims_bp) if dims_bp else (medidas_texto.strip() or "exact proportions from Image 1")
+
+            if f_slot or w_slot:
+                lock_7 = (
+                    "STRICT GEOMETRY & IDENTITY LOCK: Keep 100% identical 3D geometry, silhouette, cushion count, seams, proportions, "
+                    "and unedited parts from Image 1 across ALL 7 views. Apply ONLY the attached sample(s) consistently — change ONLY the camera angle for each view."
                 )
-                out_fn = f"{clean_base_name}.png" if idx_v == 1 else f"{clean_base_name}_{idx_v}.png"
-                items.append(
-                    self._build_single_nb3_view(
-                        view_id=vid,
-                        furn_item=furn_item,
-                        pack=v_pack,
-                        fa=fa,
-                        wa=wa,
-                        fabric_label=fabric_label,
-                        wood_label=wood_label,
-                        medidas_texto=medidas_texto,
-                        notas_usuario=notas_clean,
-                        lugar_casa=lugar_casa,
-                        out_fname=out_fn,
-                        white_bg_enabled=True,
-                    )
+            else:
+                lock_7 = (
+                    "STRICT IDENTITY LOCK: DO NOT modify the furniture's texture, fabric/wood color, weave, grain, finish, or 3D geometry in any view. "
+                    "Only orbit the camera cleanly to generate each of the 7 requested views."
                 )
+
+            views_block = (
+                "DELIVERY (7 SEPARATE STANDALONE FILES — NO COLLAGE / NO GRID):\n"
+                "Generate 7 separate standalone 1:1 images (2054x2054 px each). NEVER merge views into a collage or grid.\n"
+                "If your platform supports emitting multiple separate images in one turn, output ALL 7 standalone views right now (Vista 1 to Vista 7). "
+                "Otherwise output Vista 1 immediately and conclude with: \"📸 Vista 1 generada. Escribe 'foto' para generar la Vista 2 (3/4 Izquierda 45°).\" "
+                "— then emit each next standalone view one per turn when the user replies 'foto':\n"
+                "1. Vista 1 · Frontal 0°: Straight-on front elevation (0°), eye-level, centered on pure white #FFFFFF (0% shadows).\n"
+                "2. Vista 2 · 3/4 Izquierda 45°: Classic 3/4 perspective (~45°) FACING TOWARD THE LEFT on pure white #FFFFFF (0% shadows).\n"
+                "3. Vista 3 · Lateral 90°: Strict 90° side profile elevation on pure white #FFFFFF (0% shadows).\n"
+                "4. Vista 4 · Picada Alta 65°: Elevated high-angle 3/4 view (~60°–65° looking down) on pure white #FFFFFF (0% shadows).\n"
+                "5. Vista 5 · Superior Cenital 90°: Strict 90° top-down overhead plan view on pure white #FFFFFF (0% shadows).\n"
+                f"6. Vista 6 · Plano Técnico Isométrico: Pure black (#000000) CAD line art only on pure white #FFFFFF (0% color/shading), exact dimensions: {dims_summary_txt}.\n"
+                "7. Vista 7 · 3/4 Posterior / Trasera: Clean rear 3/4 commercial view showing back & side depth on pure white #FFFFFF (0% shadows)."
+            )
+
+            body = self._compose_nb3_prompt(
+                pack=pack,
+                task_line=(
+                    f"Generate ALL 7 separate standalone high-quality studio catalog views of the exact {furn_item} ('{clean_base_name}') "
+                    "from Image 1 on pure solid white background #FFFFFF (RGB 255,255,255) with 0% shadows."
+                ),
+                lock_line=lock_7,
+                fabric_line=fab_line,
+                wood_line=wood_line,
+                bg_line=(
+                    "BACKGROUND (ALL 7 VIEWS): Pure solid white #FFFFFF (RGB 255,255,255), 0% ground/contact/drop shadows, "
+                    "0% floor reflections, centered ~74% of 2054x2054 px frame, commercial 8K studio sharpness.\n"
+                    f"{views_block}"
+                ),
+                medidas_texto=medidas_texto,
+                notas_usuario=notas_clean,
+                avoid_line="collage, grid, split screen, multiple views in one image, shadows, contact shadows, reflections, room/colored background, modified texture, modified color, altered geometry, text, watermarks.",
+                out_fname=f"{clean_base_name}.png",
+            )
+            items.append(
+                self._build_nb3_item_dict(
+                    item_id="catalogo_7_vistas",
+                    label="📸 7 Vistas · 1 Prompt · Fondo Blanco · NB3",
+                    short_name="7 Vistas",
+                    icon="📸",
+                    prompt_body=body,
+                    pack=pack,
+                    checklist=[
+                        "¿Entregó las 7 vistas por separado (sin collage ni cuadrícula), todas en fondo blanco puro #FFFFFF y 0% sombras?",
+                        "¿Conservó 100% intacta la textura, color y geometría del mueble cambiando únicamente el ángulo pedido en cada vista?",
+                        "¿La Vista 6 (Plano Técnico) muestra solo líneas negras sobre #FFFFFF con las medidas exactas?",
+                    ],
+                    out_fname=f"{clean_base_name}.png",
+                )
+            )
 
         elif mode == "vista_suelta":
             items.append(
@@ -866,28 +914,67 @@ class AIPromptServiceV9(AIPromptServiceV8):
             )
 
         elif mode == "hd":
-            task_txt = (
-                "Faithful 8K restoration & sharp upscale ONLY of the flat material swatch in Image 1. Sharpen real fibers/grain without inventing patterns."
-                if is_swatch_hd
-                else f"Faithful 8K restoration & sharp upscale ONLY of the {furn_item} in Image 1. Deblur and sharpen existing weave/wood grain without redesigning."
-            )
+            f_slot = self._find_slot(pack, "fabric_swatch")
+            w_slot = self._find_slot(pack, "wood_swatch")
+            fab_line = self._short_fabric_block(f_slot, fa, fabric_label) if f_slot else ""
+            wood_line = self._short_wood_block(w_slot, wa, wood_label) if w_slot else ""
+            if is_swatch_hd:
+                task_txt = "Faithful 8K restoration & sharp upscale ONLY of the flat material swatch in Image 1. Sharpen real fibers/grain without inventing patterns."
+                lock_hd = "0% geometry change, 0% color shift, 0% brightness/hue drift, 0% new patterns. Keep exact full-bleed swatch framing of Image 1."
+                bg_hd = ""
+                avoid_hd = "furniture, chair, sofa, redesign, new texture, color shift, plastic smoothing, blur, fake details, text, watermarks."
+            else:
+                use_white_hd = True if white_bg_enabled else False
+                dims_cfg = medidas_texto.strip() or (profile.get("dimensions_rule") or "1:1 exact physical proportions from Image 1")
+                cam_hd = str(ma.get("camera_angle") or "").strip() or "exact camera angle and orientation of Image 1"
+                cfg_parts = [
+                    f"Item: {furn_item} ({clean_base_name})",
+                    f"Dimensions (1:1 scale, do NOT render text on image): {dims_cfg}",
+                    f"Camera & framing: {cam_hd}, centered ~74% of 1:1 2054x2054 px square canvas",
+                    "Optics & studio setup: 8K ultra-HD medium-format 80mm f/11 focus stacking, neutral 5400K diffused lighting, crisp micro-weave & wood grain",
+                ]
+                if notas_clean:
+                    cfg_parts.append(f"Configuration directives: {notas_clean}")
+                task_txt = (
+                    f"Faithful 8K ultra-HD restoration & sharp upscale ONLY of the {furn_item} ('{clean_base_name}') in Image 1 "
+                    + ("on pure solid white background #FFFFFF (RGB 255,255,255, 0% shadows)." if use_white_hd else "preserving exact original framing.")
+                )
+                lock_hd = (
+                    "0% geometry change, 0% color shift, 0% brightness/hue drift, 0% new patterns. "
+                    "CONFIGURATION & SPECS (follow strictly, NEVER print labels/text inside the image): "
+                    + " | ".join(cfg_parts) + "."
+                )
+                bg_hd = self._short_white_bg_line(use_white_hd)
+                avoid_hd = (
+                    "shadows, contact shadows, drop shadows, reflections, grey background, room background, "
+                    if use_white_hd
+                    else "changed background, "
+                ) + "redesign, new texture, color shift, plastic smoothing, blur, fake details, rendered text/dimensions, watermarks."
             body = self._compose_nb3_prompt(
                 pack=pack,
                 task_line=task_txt,
-                lock_line="0% geometry change, 0% color shift, 0% brightness/hue drift, 0% new patterns. Keep exact background and framing of Image 1.",
+                lock_line=lock_hd,
+                fabric_line=fab_line,
+                wood_line=wood_line,
+                bg_line=bg_hd,
+                medidas_texto=medidas_texto,
                 notas_usuario=notas_clean,
-                avoid_line="redesign, new texture, color shift, plastic smoothing, blur, fake details, changed background, text, watermarks.",
+                avoid_line=avoid_hd,
                 out_fname=f"{clean_base_name}.png",
             )
             items.append(
                 self._build_nb3_item_dict(
                     item_id="hd",
-                    label="✨ HD 8K · NB3",
+                    label="✨ HD 8K · Fondo Blanco · NB3",
                     short_name="HD 8K",
                     icon="✨",
                     prompt_body=body,
                     pack=pack,
-                    checklist=CHECKLISTS["hd"],
+                    checklist=[
+                        "¿Fondo blanco puro #FFFFFF (RGB 255,255,255) y 0% sombras?",
+                        "¿Nitidez 8K respetando medidas 1:1 e indicaciones de configuración SIN texto dibujado en la foto?",
+                        "¿0% cambio de color, textura ni geometría del mueble?",
+                    ],
                     out_fname=f"{clean_base_name}.png",
                 )
             )
@@ -986,8 +1073,12 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     )
                 )
 
-        master_ais = "\n\n".join(f"=== {it['label'].upper()} ===\n{it['google_ai_studio']}" for it in items)
-        master_dal = "\n\n".join(f"=== {it['label'].upper()} ===\n{it['chatgpt_dalle3']}" for it in items)
+        master_ais = items[0]["google_ai_studio"] if len(items) == 1 else "\n\n".join(
+            f"=== {it['label'].upper()} ===\n{it['google_ai_studio']}" for it in items
+        )
+        master_dal = items[0]["chatgpt_dalle3"] if len(items) == 1 else "\n\n".join(
+            f"=== {it['label'].upper()} ===\n{it['chatgpt_dalle3']}" for it in items
+        )
         midjourney = items[0]["midjourney_v6"] if items else ""
 
         dims_summary = {
@@ -1017,7 +1108,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
             "warnings": warnings,
         }
 
-    def build_34_derecha_2054_prompts(
+    def build_34_izquierda_2054_prompts(
         self,
         furniture_name: str,
         furniture_analysis: Optional[Dict[str, Any]] = None,
@@ -1036,8 +1127,12 @@ class AIPromptServiceV9(AIPromptServiceV8):
         furniture_bytes_list: Optional[List[bytes]] = None,
         fabric_bytes: Optional[bytes] = None,
         precomputed_pack: Optional[List[Dict[str, Any]]] = None,
+        active_mode: str = "",
+        material_mode: str = "",
+        lugar_casa: str = "",
+        main_prompt_context: str = "",
     ) -> Dict[str, Any]:
-        """Toma maestra 3/4 Derecha · Fondo #FFFFFF · 0% sombras · 2054x2054 px (corta para NB3)."""
+        """Toma maestra 3/4 Izquierda · 2054x2054 px contemplando siempre el modo y prompt principal (NB3)."""
         _ = has_reference_imgs, classic_numbering
         ma = furniture_analysis or {}
         wa = wood_analysis or {}
@@ -1057,7 +1152,8 @@ class AIPromptServiceV9(AIPromptServiceV8):
         profile = self.detect_furniture_profile(type_hint or furn_item, profile_search, ma.get("geometric_structure") or "")
 
         pack = precomputed_pack or self.build_v8_reference_pack(
-            mode="vista_34_der_2054",
+            mode="vista_34_izq_2054",
+            material_mode=material_mode or "dual",
             furniture_name=furniture_name,
             furniture_filenames=furniture_filenames,
             furniture_bytes_list=furniture_bytes_list,
@@ -1067,22 +1163,75 @@ class AIPromptServiceV9(AIPromptServiceV8):
             wood_label=wood_label,
             wood_filename=wood_filename,
         )
-        item = self._build_single_nb3_view(
-            view_id="vista_3_4_derecha",
-            furn_item=furn_item,
+
+        f_slot = self._find_slot(pack, "fabric_swatch")
+        w_slot = self._find_slot(pack, "wood_swatch")
+        fab_line = self._short_fabric_block(f_slot, fa, fabric_label) if f_slot else ""
+        wood_line = self._short_wood_block(w_slot, wa, wood_label) if w_slot else ""
+
+        mode_key = (active_mode or "").strip().lower()
+        mode_hint = self._format_active_mode_34_clause(
+            active_mode=mode_key,
+            material_mode=material_mode,
+            lugar_casa=lugar_casa,
+            medidas_texto=medidas_texto,
+            main_prompt_context=main_prompt_context,
+        )
+
+        is_entorno = mode_key == "entorno"
+        is_plano = mode_key == "plano"
+        cam_left = (
+            "Strict commercial 3/4 perspective (~45° angle) with the furniture FACING TOWARD THE LEFT "
+            "(front facade oriented toward the LEFT side of the frame, right side panel/armrest receding cleanly in 3D depth; NEVER facing right, NEVER flat 0° front)."
+        )
+
+        if is_plano:
+            dim_req = f" Label ONLY these exact dimensions in cm: {medidas_texto.strip()}." if medidas_texto.strip() else ""
+            task_34 = f"Create a 2D isometric CAD technical line drawing of '{furn_item}' ('{clean_base_name}') from Image 1 in 3/4 perspective FACING TOWARD THE LEFT.{dim_req}"
+            bg_34 = "STYLE: Crisp pure black (#000000) CAD lines on pure solid white #FFFFFF background (2054x2054 px). Zero color, zero shading."
+            avoid_34 = "facing right, right-facing, 3D shading, colors, textures, gradients, watermarks."
+        elif is_entorno:
+            room = (lugar_casa or "").strip() or "modern luxury living space"
+            task_34 = f"Place the exact {furn_item} ('{clean_base_name}') from Image 1 in a wide architectural photo of a {room}, oriented at {cam_left}"
+            bg_34 = "LIGHTING & LENS: Natural editorial interior lighting, furniture razor-sharp in focus, contrasting room palette, 2054x2054 px."
+            avoid_34 = "facing right, right-facing, flat front 0-degree angle, altered furniture shape, color shift, clutter, text, watermarks."
+        else:
+            hd_tag = "ultra-sharp 8K restored " if mode_key == "hd" else ""
+            task_34 = f"Render ONE standalone {hd_tag}commercial catalog photo of the exact {furn_item} ('{clean_base_name}') from Image 1 at {cam_left}"
+            bg_34 = self._short_white_bg_line(True)
+            avoid_34 = "facing right, right-facing, frontal 0-degree flat angle, shadows, contact shadows, drop shadows, reflections, altered geometry, oversized fabric weave, flat solid paint, color shift, text, watermarks."
+
+        lock_34 = (
+            "Preserve every structural detail, silhouette, seams, cushion count, folds, and legs from Image 1 with zero redesign."
+            + (f"\nMAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING LEFT): {mode_hint}" if mode_hint else "")
+        )
+
+        body = self._compose_nb3_prompt(
             pack=pack,
-            fa=fa,
-            wa=wa,
-            fabric_label=fabric_label,
-            wood_label=wood_label,
+            task_line=task_34,
+            lock_line=lock_34,
+            fabric_line="" if is_plano else fab_line,
+            wood_line="" if is_plano else wood_line,
+            bg_line=bg_34,
             medidas_texto=medidas_texto,
             notas_usuario=notas_clean,
-            lugar_casa="",
+            avoid_line=avoid_34,
             out_fname=f"{clean_base_name}.png",
-            white_bg_enabled=True,
         )
-        item["label"] = "↘️ 3/4 Derecha · 2054×2054 · NB3"
-        item["short_name"] = "3/4 Derecha"
+        item = self._build_nb3_item_dict(
+            item_id="vista_3_4_izquierda_2054",
+            label="↙️ 3/4 Izquierda · 2054×2054 · NB3",
+            short_name="3/4 Izquierda",
+            icon="↙️",
+            prompt_body=body,
+            pack=pack,
+            checklist=[
+                "¿Está en posición 3/4 mirando hacia la izquierda (nunca a la derecha)?",
+                "¿Contempló el modo y prompt principal activo (materiales, medidas, notas y configuración)?",
+                "¿Fondo blanco puro #FFFFFF y 0% sombras (o entorno/plano si ese es el modo principal) en 2054 × 2054 px?",
+            ],
+            out_fname=f"{clean_base_name}.png",
+        )
 
         dims_summary = {
             "category": profile["category"],
@@ -1100,7 +1249,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
             profile.get("diam_cm") or 0,
         )
         return {
-            "mode": "vista_34_der_2054",
+            "mode": "vista_34_izq_2054",
             "model": NANO_BANANA_3_MODEL,
             "items": [item],
             "master_ais": item["google_ai_studio"],
@@ -1109,6 +1258,10 @@ class AIPromptServiceV9(AIPromptServiceV8):
             "dims": dims_summary,
             "warnings": warnings,
         }
+
+    def build_34_derecha_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Alias retrocompatible redirigido a toma maestra 3/4 Izquierda."""
+        return self.build_34_izquierda_2054_prompts(*args, **kwargs)
 
 
 ai_prompt_service_v9 = AIPromptServiceV9()

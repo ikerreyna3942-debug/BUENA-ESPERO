@@ -235,19 +235,45 @@ def build_prompts(
             reference_filenames=reference_filenames,
             **common,
         )
-        items = _catalog_items(prompts)
-        if mode == "vista_suelta":
-            items = [i for i in items if i["id"] == vista_id] or items[:1]
-        elif mode == "entorno":
-            items = [i for i in items if i["id"] == "vista_entorno_cliente"]
-        elif mode == "plano":
-            items = [i for i in items if i["id"] == "vista_plano_tecnico"]
-        result = {
-            "items": items,
-            "master_ais": prompts.get("google_ai_studio", "") if mode == "catalogo" else "",
-            "master_dal": prompts.get("chatgpt_dalle3", "") if mode == "catalogo" else "",
-            "midjourney": prompts.get("midjourney_v6", "") if mode == "catalogo" else "",
-        }
+        if mode == "catalogo":
+            master_ais = prompts.get("google_ai_studio", "")
+            master_dal = prompts.get("chatgpt_dalle3", "")
+            master_mj = prompts.get("midjourney_v6", "")
+            items = [{
+                "id": "catalogo_7_vistas",
+                "label": "📸 7 Vistas · 1 Prompt · Fondo Blanco",
+                "short_name": "7 Vistas",
+                "icon": "📸",
+                "google_ai_studio": master_ais,
+                "chatgpt_dalle3": master_dal,
+                "midjourney_v6": master_mj,
+                "checklist": [
+                    "¿Generó las 7 vistas por separado (sin collage) todas en fondo blanco puro #FFFFFF y 0% sombras?",
+                    "¿Respetó al 100% la textura, color y geometría del mueble cambiando únicamente el ángulo pedido en cada vista?",
+                    "¿La Vista 6 (Plano Técnico) muestra solo líneas negras sobre #FFFFFF con las medidas exactas?",
+                ],
+                "needs_anchor": False,
+            }]
+            result = {
+                "items": items,
+                "master_ais": master_ais,
+                "master_dal": master_dal,
+                "midjourney": master_mj,
+            }
+        else:
+            items = _catalog_items(prompts)
+            if mode == "vista_suelta":
+                items = [i for i in items if i["id"] == vista_id] or items[:1]
+            elif mode == "entorno":
+                items = [i for i in items if i["id"] == "vista_entorno_cliente"]
+            elif mode == "plano":
+                items = [i for i in items if i["id"] == "vista_plano_tecnico"]
+            result = {
+                "items": items,
+                "master_ais": "",
+                "master_dal": "",
+                "midjourney": "",
+            }
     elif mode == "material":
         prompts = v5.generate_material_swap_prompts(
             mode=material_mode,

@@ -765,9 +765,9 @@ class TestV8PromptServiceAndMultimodal(unittest.TestCase):
             wood_filename="PAROTA_NATURAL.jpg",
             wood_analysis=self.wood_ana,
         )
-        self.assertEqual([it["id"] for it in res_cat["items"]], VIEW_IDS)
+        self.assertEqual([it["id"] for it in res_cat["items"]], ["catalogo_7_vistas"])
 
-        # Vista 1 (sin ancla, con tela + madera): Image 1 Mueble, Image 2 Lienzo Escala V8, Image 3 Madera (sin 3.ª foto macro)
+        # Prompt maestro único de 7 Vistas con tela + madera: Image 1 Mueble, Image 2 Lienzo Escala V8, Image 3 Madera
         v1 = res_cat["items"][0]
         self.assertEqual(len(v1["attachment_guide"]), 3)
         self.assertIn("SOFA_CORVINO.jpg", v1["attachment_guide"][0])
@@ -781,22 +781,10 @@ class TestV8PromptServiceAndMultimodal(unittest.TestCase):
         self.assertIn("#FFFFFF", v1["google_ai_studio"])
         self.assertIn("0% ground shadow", v1["google_ai_studio"])
         self.assertIn("2054 x 2054", v1["google_ai_studio"])
-
-        # Vista 2 (con ancla Vista 1 en Image 4!)
-        v2 = res_cat["items"][1]
-        self.assertIn("Image 4 (APPROVED VISTA 1 ANCHOR", v2["google_ai_studio"])
-        self.assertEqual(len(v2["attachment_guide"]), 4)
-
-        # Vista 6 (Plano CAD): solo Image 1, sin mosaico de tela
-        v6_bp = res_cat["items"][5]
-        self.assertEqual(len(v6_bp["attachment_guide"]), 1)
-        self.assertNotIn("V8_LIENZO_ESCALA", v6_bp["google_ai_studio"])
-        self.assertIn("Ancho: 220 cm", v6_bp["google_ai_studio"])
-
-        # Vista 7 (Entorno): habitación natural prohibiendo mosaico en paredes
-        v7_env = res_cat["items"][6]
-        self.assertIn("NEVER render tiled fabric wallpaper on room walls", v7_env["google_ai_studio"])
-        self.assertIn("Image 4 (APPROVED VISTA 1 ANCHOR", v7_env["google_ai_studio"])
+        self.assertIn("Vista 1", v1["google_ai_studio"])
+        self.assertIn("Vista 7", v1["google_ai_studio"])
+        self.assertIn("Ancho: 220 cm", v1["google_ai_studio"])
+        self.assertIn("NO COLLAGE", v1["google_ai_studio"])
 
         # 2) vista_suelta (las 11 vistas)
         for vid in ALL_SINGLE_VIEWS:
@@ -926,8 +914,8 @@ class TestV8PromptServiceAndMultimodal(unittest.TestCase):
             self.assertEqual(len(r_cc["items"]), 1)
             self.assertIn("BASE_COLOR.png", r_cc["items"][0]["google_ai_studio"])
 
-        # 6) Botón maestro 3/4 Derecha 2054x2054 #FFFFFF 0% sombras
-        r_34 = v8.build_34_derecha_2054_prompts(
+        # 6) Botón maestro 3/4 Izquierda 2054x2054 #FFFFFF 0% sombras contemplando prompt principal
+        r_34 = v8.build_34_izquierda_2054_prompts(
             furniture_name="SOFA_CORVINO",
             tipo_mueble="SOFA",
             medidas_texto="220 cm frente x 95 cm fondo x 82 cm alto",
@@ -935,9 +923,12 @@ class TestV8PromptServiceAndMultimodal(unittest.TestCase):
             fabric_label="TELA NATURAL",
             fabric_filename="TELA_NATURAL.jpg",
             fabric_analysis=self.fab_ana,
+            active_mode="hd",
+            main_prompt_context="Preserve 8K weave crispness and exact dimensions",
         )
         p34 = r_34["items"][0]["google_ai_studio"]
-        self.assertIn("FACING TOWARD THE RIGHT", p34)
+        self.assertIn("FACING TOWARD THE LEFT", p34)
+        self.assertIn("MAIN PROMPT CONTEXT", p34)
         self.assertIn("2054 x 2054", p34)
         self.assertIn("#FFFFFF", p34)
         self.assertIn("RGB 255,255,255", p34)
@@ -1546,9 +1537,15 @@ class TestV8StudioUIAndZeroRegression(unittest.TestCase):
             "services/gemini_runtime.py",
             "services/sheets_service.py",
             "services/ai_prompt_service_v7.py",
+            "modules/prompt_studio_v7.py",
+            "services/ai_prompt_service_v1_2.py",
+            "modules/prompt_studio_v1_2.py",
+            "services/unified_prompt_service.py",
             "services/ai_prompt_service_v5.py",
             "tests/test_v7.py",
             "tests/test_v8.py",
+            "tests/test_v1_2_and_comments.py",
+            "tests/test_unified.py",
             "tests/test_gemini_contract.py",
             "tests/test_observability.py",
             ".github/workflows/ci.yml",
@@ -2492,10 +2489,11 @@ class TestV8StrictLifecycleSimulatorAndStaticAST(unittest.TestCase):
                 rt.simulate_change(main_mod.main, "v8_pop_pick_0", sofa_opt)
                 rt.simulate_change(main_mod.main, "v8_pop_pick_0", tela_opt)
 
-                # ↘️ 3/4 Derecha
+                # ↙️ 3/4 Izquierda
                 rt.simulate_click(main_mod.main, "v8_btn_34_0")
                 res = rt.session_state["v8_result"]
-                self.assertIn("FACING TOWARD THE RIGHT", res["items"][0]["google_ai_studio"])
+                self.assertIn("FACING TOWARD THE LEFT", res["items"][0]["google_ai_studio"])
+                self.assertIn("MAIN PROMPT CONTEXT", res["items"][0]["google_ai_studio"])
                 self.assertIn("2054 x 2054", res["items"][0]["google_ai_studio"])
                 self.assertIn("EL CASCO COMPLETO", res["items"][0]["google_ai_studio"])
 
@@ -2811,7 +2809,7 @@ else:
         self.assertEqual(len(at.exception), 0, f"Excepción en 🚀 Catálogo: {at.exception}")
 
         res = at.session_state["v8_result"]
-        self.assertEqual(len(res["items"]), 7)
+        self.assertEqual(len(res["items"]), 1)
         ais0 = res["items"][0]["google_ai_studio"]
         self.assertIn("EL CASCO COMPLETO", ais0)
         self.assertIn("#FFFFFF", ais0)
@@ -2836,15 +2834,15 @@ else:
             at = _RealAppTest.from_string(self._build_v8_apptest_script(use_main=True)).run(timeout=30)
             self.assertEqual(len(at.exception), 0, f"Excepción inicial main(): {at.exception}")
 
-            # Seleccionar mueble + tela y pulsar ↘️ 3/4 Derecha
+            # Seleccionar mueble + tela y pulsar ↙️ 3/4 Izquierda
             at.selectbox(key="v8_sb_mueble_0").select(at.selectbox(key="v8_sb_mueble_0").options[1]).run(timeout=30)
             at.selectbox(key="v8_sb_fabric_0").select(at.selectbox(key="v8_sb_fabric_0").options[1]).run(timeout=30)
             at.button(key="v8_btn_34_0").click().run(timeout=30)
-            self.assertEqual(len(at.exception), 0, f"Excepción en 3/4 Derecha: {at.exception}")
+            self.assertEqual(len(at.exception), 0, f"Excepción en 3/4 Izquierda: {at.exception}")
 
             res = at.session_state["v8_result"]
             p34 = res["items"][0]["google_ai_studio"]
-            self.assertIn("FACING TOWARD THE RIGHT", p34)
+            self.assertIn("FACING TOWARD THE LEFT", p34)
             self.assertIn("2054 x 2054", p34)
             self.assertIn("#FFFFFF", p34)
             self.assertIn("EL CASCO COMPLETO", p34)

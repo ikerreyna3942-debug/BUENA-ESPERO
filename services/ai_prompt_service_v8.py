@@ -2146,7 +2146,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
 
         no_tile_hd = " (NEVER keep tiled fabric background in output)" if has_fabric else ""
         bg_line = (
-            f"Pure seamless solid white catalog studio background (#FFFFFF, RGB 255,255,255) with 0% ground/contact/drop shadows, exact 2054 x 2054 px{no_tile_hd}."
+            f"Pure seamless solid white catalog studio background (#FFFFFF, RGB 255,255,255) with 0% ground/contact/drop shadows, 0% floor reflections, centered ~74% on exact 2054 x 2054 px 1:1 canvas{no_tile_hd}."
             if white_bg_enabled
             else (
                 f'Preserve the exact original background, scene lighting, and framing from Image 1 ("{primary_furn_file}") '
@@ -2178,50 +2178,68 @@ class AIPromptServiceV8(AIPromptServiceV7):
             canvas_file=slots.get("canvas_file", ""),
             style="dal",
         )
+        dims_cfg = (medidas_texto or "").strip() or (profile["dimensions_rule"] or "Exact 1:1 physical proportions from Image 1")
+        cfg_parts = [
+            f"Item: {furn_item} ('{furniture_name}')",
+            f"Exact dimensions (1:1 physical scale, NEVER render numbers/text on image): {dims_cfg}",
+            "Output & optics configuration: 8K ultra-HD medium-format 80mm f/11 focus stacking, neutral 5400K diffused studio lighting, 1:1 2054x2054 px",
+        ]
+        if user_notes_clean:
+            cfg_parts.append(f"Configuration directives: {user_notes_clean}")
+        cfg_ais = "- CONFIGURATION & DIMENSIONS (follow strictly, NEVER print labels/text on photo): " + " | ".join(cfg_parts) + "."
         dim_ais = f"\n- SCALE & PROPORTIONS: {profile['dimensions_rule']}" if profile["dimensions_rule"] else ""
         mirror_ais = f"\n- {profile['mirror_optics']}" if profile["mirror_optics"] else ""
         fab_neg = f", {self._fabric_negative_terms(fa, fabric_label, directives=directives)}" if has_fabric else ""
+        white_neg = "shadows, ground shadow, contact shadow, drop shadow, floor reflection, grey floor, room background, " if white_bg_enabled else ""
 
         prompt_ais = (
-            "[V8 8K ULTRA-HD COMMERCIAL RESTORATION · ZERO GEOMETRY DRIFT]\n"
-            f"TASK: Remaster '{furn_item}' ('{furniture_name}') taken from Image 1 (\"{primary_furn_file}\") into ultra-sharp 8K medium-format clarity.\n\n"
+            "[V8 8K ULTRA-HD COMMERCIAL RESTORATION · PURE WHITE #FFFFFF · ZERO GEOMETRY DRIFT]\n"
+            f"TASK: Remaster '{furn_item}' ('{furniture_name}') taken from Image 1 (\"{primary_furn_file}\") into ultra-sharp 8K medium-format clarity"
+            + (" on pure solid white background #FFFFFF (RGB 255,255,255, 0% shadows)." if white_bg_enabled else ".")
+            + "\n\n"
             f"{slots['header_block']}\n\n"
-            "CLARITY & RESTORATION:\n"
+            "CLARITY, CONFIGURATION & DIMENSIONS:\n"
             "- ELIMINATE ARTIFACTS: Remove pixelation, blur, compression noise, and softness completely.\n"
-            "- MACRO TEXTURE: Reconstruct crisp woven yarn threads, raised multi-tone figures, seam stitching, and wood grain pores at f/11 focus.\n\n"
+            "- MACRO TEXTURE: Reconstruct crisp woven yarn threads, raised multi-tone figures, seam stitching, and wood grain pores at f/11 focus.\n"
+            f"{cfg_ais}\n\n"
             "STRICT PRESERVATION & V8 MATERIAL LOCK:\n"
             f'- STRICT 1:1 SUBJECT LOCK: Enhance ONLY what actually exists inside Image 1 ("{primary_furn_file}"). NEVER invent new furniture parts or props.\n'
             f"{mat_ais}\n"
             f"- GEOMETRY LOCK: {profile['geometry_rule']}{dim_ais}{mirror_ais}{ref_ais}{notes_ais}\n"
             f"- BACKGROUND: {bg_line}\n\n"
-            f"Exclude: blurry, pixelated, jpeg artifacts, plastic smoothing, redesigned silhouette, invented furniture parts, CGI look, text, watermark{fab_neg}{profile['neg_add']}."
+            f"Exclude: {white_neg}blurry, pixelated, jpeg artifacts, plastic smoothing, redesigned silhouette, invented furniture parts, CGI look, rendered text/dimensions, watermark{fab_neg}{profile['neg_add']}."
         )
 
         prompt_dal = (
             f"8K Ultra-HD 1:1 photographic remaster of the exact {furn_item} ('{furniture_name}') taken from Image 1 (\"{primary_furn_file}\").\n"
             f"{slots['dal_photo_map']}\n"
             "Enhance ONLY what exists inside Image 1 — remove blur and compression while preserving exact geometry.\n"
+            f"Configuration & Dimensions (1:1 scale, do NOT render text on image): {' | '.join(cfg_parts)}.\n"
             f"Materials: {mat_dal}\n"
             f"Geometry: {profile['geometry_rule']} {profile['dimensions_rule']}{ref_dal}{notes_dal}\n"
             f"Background: {bg_line}\n"
-            f"Avoid: blur, pixelation, plastic smoothing, text, watermark{fab_neg}."
+            f"Avoid: {white_neg}blur, pixelation, plastic smoothing, text, watermark{fab_neg}."
         )
 
         prompt_mj = (
             f"8k ultra-sharp commercial product restoration of {furn_item}, {geom_struct}, {mat_dal}, "
             f"{'pure white background #FFFFFF RGB 255 255 255, 0% shadows, 2054x2054, ' if white_bg_enabled else 'exact original framing and background, '}"
-            "80mm f/11 --ar 1:1 --v 6.1 --style raw --no blur, pixelated, text, watermark"
+            "80mm f/11 --ar 1:1 --v 6.1 --style raw --no shadow, blur, pixelated, text, watermark"
         )
 
         return {
             "id": "hd",
-            "label": "✨ Mejora HD 8K",
+            "label": "✨ Mejora HD 8K · Fondo Blanco" if white_bg_enabled else "✨ Mejora HD 8K",
             "short_name": "Mejora HD",
             "icon": "✨",
             "google_ai_studio": prompt_ais,
             "chatgpt_dalle3": prompt_dal,
             "midjourney_v6": prompt_mj,
-            "checklist": CHECKLISTS["hd"],
+            "checklist": [
+                "¿Fondo blanco puro #FFFFFF y 0% sombras?" if white_bg_enabled else "¿Conservó el encuadre original?",
+                "¿Nitidez 8K respetando medidas 1:1 e indicaciones de configuración SIN texto dibujado sobre la foto?",
+                "¿0% cambio de color, textura ni geometría del mueble?",
+            ],
             "needs_anchor": False,
             "attachment_guide": slots["guide"],
         }
@@ -2576,70 +2594,6 @@ class AIPromptServiceV8(AIPromptServiceV7):
         midjourney = ""
 
         if mode == "catalogo":
-            for vid in VIEW_IDS:
-                if vid == "vista_plano_tecnico":
-                    items.append(
-                        self._build_blueprint_item(
-                            furn_item=furn_item,
-                            furniture_name=furniture_name,
-                            profile=profile,
-                            medidas_usuario=medidas_texto,
-                            user_notes_clean=user_notes_clean,
-                            furniture_filenames=furniture_filenames,
-                        )
-                    )
-                elif vid == "vista_entorno_cliente":
-                    items.append(
-                        self._build_environment_item_v8(
-                            furn_item=furn_item,
-                            furniture_name=furniture_name,
-                            profile=profile,
-                            geom_struct=geom_struct,
-                            existing_mats=existing_mats,
-                            wa=wa,
-                            fa=fa,
-                            has_wood=has_wood,
-                            has_fabric=has_fabric,
-                            has_ref=has_reference_imgs,
-                            wood_label=w_label,
-                            fabric_label=f_label,
-                            lugar_casa=lugar_casa,
-                            user_notes_clean=user_notes_clean,
-                            use_anchor=True,
-                            medidas_texto=medidas_texto,
-                            furniture_filenames=furniture_filenames,
-                            wood_filename=w_file_arg,
-                            fabric_filename=f_file_arg,
-                            total_tiles_override=tiles_override,
-                        )
-                    )
-                else:
-                    items.append(
-                        self._build_single_studio_view_prompt_v8(
-                            view_id=vid,
-                            furn_item=furn_item,
-                            furniture_name=furniture_name,
-                            profile=profile,
-                            geom_struct=geom_struct,
-                            existing_mats=existing_mats,
-                            wa=wa,
-                            fa=fa,
-                            has_wood=has_wood,
-                            has_fabric=has_fabric,
-                            has_ref=has_reference_imgs,
-                            wood_label=w_label,
-                            fabric_label=f_label,
-                            user_notes_clean=user_notes_clean,
-                            white_bg_enabled=True,
-                            use_anchor=(vid != "vista_frontal"),
-                            medidas_texto=medidas_texto,
-                            furniture_filenames=furniture_filenames,
-                            wood_filename=w_file_arg,
-                            fabric_filename=f_file_arg,
-                            total_tiles_override=tiles_override,
-                        )
-                    )
-
             pack_master = self.build_v8_reference_pack(
                 mode="catalogo",
                 furniture_name=furniture_name,
@@ -2671,7 +2625,6 @@ class AIPromptServiceV8(AIPromptServiceV7):
                 is_room_scene=False,
                 directives=directives,
             )
-            room_intro, companions = self._build_environment_room_context(profile, furn_item, lugar_casa)
             dims_bp = []
             if profile.get("diam_cm"):
                 dims_bp.append(f"Diámetro Ø: {self._fmt_num(profile['diam_cm'])} cm")
@@ -2704,46 +2657,75 @@ class AIPromptServiceV8(AIPromptServiceV7):
             mirror_line = f"\n- {profile['mirror_optics']}" if profile["mirror_optics"] else ""
             fab_neg_master = f", {self._fabric_negative_terms(fa, f_label, directives=directives)}" if has_fabric else ""
 
+            identity_lock_7 = (
+                "- STRICT IDENTITY LOCK: Apply ONLY the attached material swatch(es) consistently across all 7 views; "
+                "DO NOT modify the furniture's 3D geometry, silhouette, proportions, or unedited surfaces — change ONLY the camera angle for each view."
+                if (has_wood or has_fabric)
+                else "- STRICT IDENTITY LOCK: DO NOT modify the furniture's texture, color, wood grain, finish, or 3D geometry in any view — "
+                "ONLY orbit the camera cleanly for each of the 7 requested views."
+            )
+
             master_ais = (
-                "[V8 COMMERCIAL 7-IMAGE CATALOG SERIES · TURN-BY-TURN SEQUENTIAL GENERATION]\n"
-                f"TASK: Generate a complete 7-piece commercial catalog sequence for '{furn_item}' ('{furniture_name}') taken from Image 1 (\"{primary_furn_file}\"): "
-                "5 studio cutouts on pure white (#FFFFFF, RGB 255,255,255, 0% shadows, 2054 x 2054 px), 1 isometric technical CAD blueprint, and 1 wide client home interior photo.\n\n"
+                "[V8 COMMERCIAL 7-IMAGE CATALOG SERIES · 1 MASTER PROMPT · PURE WHITE #FFFFFF · 0% SHADOWS]\n"
+                f"TASK: Generate ALL 7 SEPARATE, STANDALONE high-quality commercial studio images (2054 x 2054 px each, NEVER a collage or grid) "
+                f"for '{furn_item}' ('{furniture_name}') taken from Image 1 (\"{primary_furn_file}\") on pure solid white background #FFFFFF (RGB 255,255,255) with 0% shadows.\n\n"
                 f"{slots_master['header_block']}\n\n"
                 "FROZEN IDENTITY & V8 MATERIALS:\n"
+                f"{identity_lock_7}\n"
                 f"{mat_ais}\n"
                 f"- GEOMETRY RULE: {profile['geometry_rule']}{dim_line}{mirror_line}{notes_block}\n\n"
-                "STUDIO STANDARDS (VIEWS 1 TO 6):\n"
-                "- Pure seamless solid white background (#FFFFFF, RGB 255,255,255), 0% ground shadows, 0% contact shadows, 0% drop shadows, 0% reflections (NEVER keep tiled fabric background in output).\n"
-                "- Views 1–5: 100MP medium-format 80mm f/11 commercial photography, re-framed at ~74% of 2054 x 2054 px canvas.\n\n"
-                "TURN-BY-TURN EXECUTION PROTOCOL:\n"
-                "Output ONE single standalone image per turn. Never reply with text only.\n"
+                "STUDIO STANDARDS (ALL 7 VIEWS — HIGH-QUALITY PURE WHITE #FFFFFF):\n"
+                "- Pure seamless solid white background (#FFFFFF, RGB 255,255,255) on ALL 7 views, 0% ground shadows, 0% contact shadows, 0% drop shadows, 0% reflections (NEVER keep tiled fabric background in output).\n"
+                "- 100MP medium-format 80mm f/11 commercial photography, re-framed at ~74% of 2054 x 2054 px canvas.\n\n"
+                "DELIVERY PROTOCOL (7 SEPARATE STANDALONE FILES — NO COLLAGE / NO GRID):\n"
                 "CRITICAL ROTATION RULE: Orbit the camera cleanly to each new requested angle; never repeat the previous angle or re-output Image 1 as-is.\n"
-                f"- CURRENT TURN -> Generate ONLY Vista 1 (Frontal 0°): {angles['vista_frontal']}\n"
-                "Conclude with: \"📸 Vista 1 generada. Escribe 'foto' para generar la Vista 2 (3/4 Perspectiva 45°).\"\n"
-                "- Subsequent turns (triggered ONLY when user types 'foto', one view per message):\n"
-                f"  2. Vista 2 (3/4 Perspectiva 45°): {angles['vista_perspectiva_3_4']}\n"
+                "If your platform supports emitting multiple separate standalone images in one turn, output ALL 7 standalone views right now (Vista 1 to Vista 7). "
+                "Otherwise output ONLY Vista 1 immediately and conclude with: \"📸 Vista 1 generada. Escribe 'foto' para generar la Vista 2 (3/4 Izquierda 45°).\" "
+                "— then emit each remaining standalone view one per turn when the user replies 'foto':\n"
+                f"  1. Vista 1 (Frontal 0°): {angles['vista_frontal']}\n"
+                "  2. Vista 2 (3/4 Izquierda 45°): Commercial 3/4 perspective (~45°) FACING TOWARD THE LEFT showing front and right side depth cleanly on #FFFFFF (0% shadows).\n"
                 f"  3. Vista 3 (Lateral 90°): {angles['vista_lateral']}\n"
                 f"  4. Vista 4 (Picada Alta 65°): {angles['vista_picada_alta']}\n"
                 f"  5. Vista 5 (Superior Cenital 90°): {angles['vista_superior_cenital']}\n"
-                f"  6. Vista 6 (Plano Técnico Isométrico): Minimalist black (#000000) CAD line art only on #FFFFFF, zero color/shading/fabric, showing ONLY: {dims_summary}.\n"
-                f"  7. Vista 7 (Entorno Casa Cliente): Wide distant 35mm interior shot {room_intro}; {companions} Deliberate contrasting room palette (no tiled wall artifacts).\n\n"
-                f"Exclude: collage, text/watermarks, ground shadows in views 1-6, CGI plastic sheen{fab_neg_master}{profile['neg_add']}."
+                f"  6. Vista 6 (Plano Técnico Isométrico): Minimalist pure black (#000000) CAD line art only on pure white #FFFFFF, zero color/shading/fabric, showing ONLY: {dims_summary}.\n"
+                "  7. Vista 7 (3/4 Posterior / Trasera): Clean rear 3/4 commercial view showing back upholstery/structure and side depth on pure white #FFFFFF (0% shadows).\n\n"
+                f"Exclude: collage, grid, multiple views in one image, text/watermarks, ground shadows, contact shadows, reflections, room/colored background, modified color, modified texture, altered geometry, CGI plastic sheen{fab_neg_master}{profile['neg_add']}."
             )
 
             master_dal = (
-                f"Generate 7 separate standalone 2054 x 2054 px commercial images in sequence (no collage) for '{furn_item}' ('{furniture_name}') from Image 1 (\"{primary_furn_file}\"):\n"
+                f"Generate ALL 7 SEPARATE standalone 2054 x 2054 px commercial images (NEVER combine into a grid or collage) for '{furn_item}' ('{furniture_name}') from Image 1 (\"{primary_furn_file}\") on pure solid white #FFFFFF (0% shadows):\n"
                 f"{slots_master['dal_photo_map']}\n"
+                "If your interface supports multiple separate image outputs in one turn, output all 7 standalone images now; otherwise output Image 1 now and each subsequent view when the user replies 'foto'.\n"
                 f"1. Direct Front View (0°): {angles['vista_frontal']}\n"
-                f"2. 3/4 Perspective (45°): {angles['vista_perspectiva_3_4']}\n"
+                "2. 3/4 Left Perspective (45°): Commercial 3/4 perspective facing toward the LEFT on pure white #FFFFFF.\n"
                 f"3. Strict Lateral Profile (90°): {angles['vista_lateral']}\n"
                 f"4. Elevated High-Angle (65°): {angles['vista_picada_alta']}\n"
                 f"5. Overhead Plan View (90°): {angles['vista_superior_cenital']}\n"
                 f"6. Technical Isometric CAD Blueprint: Pure black line art on #FFFFFF, zero shading/color, dimension arrows for: {dims_summary}.\n"
-                f"7. Client Home Interior (Distant Wide Shot): Placed {room_intro}; {companions} Contrasting neutral palette.\n\n"
-                f"Materials & Structure: {mat_dal} {profile['geometry_rule']} {profile['dimensions_rule']}{notes_dal_master}\n"
-                "Views 1–6 on pure solid white #FFFFFF (RGB 255,255,255) with 0% ground/contact/drop shadows (NEVER keep tiled fabric background in output)."
+                "7. Rear 3/4 View (Back & Side Depth): Clean rear 3/4 catalog photo on pure white #FFFFFF with 0% shadows.\n\n"
+                f"Materials & Structure (DO NOT modify original texture, color, or geometry unless swatch attached): {mat_dal} {profile['geometry_rule']} {profile['dimensions_rule']}{notes_dal_master}\n"
+                "ALL 7 views on pure solid white #FFFFFF (RGB 255,255,255) with 0% ground/contact/drop shadows (NEVER keep tiled fabric background in output)."
             )
-            midjourney = items[0]["midjourney_v6"] if items else ""
+            midjourney = (
+                f"Commercial luxury catalog photography of {furn_item}, {geom_struct}, pure solid white background #FFFFFF RGB 255 255 255, "
+                "zero ground shadows, 2054x2054, 80mm f/11 5400K studio lighting --ar 1:1 --v 6.1 --style raw --no shadow, collage, text"
+            )
+            items.append({
+                "id": "catalogo_7_vistas",
+                "label": "📸 7 Vistas · 1 Prompt · Fondo Blanco",
+                "short_name": "7 Vistas",
+                "icon": "📸",
+                "google_ai_studio": master_ais,
+                "chatgpt_dalle3": master_dal,
+                "midjourney_v6": midjourney,
+                "checklist": [
+                    "¿Generó las 7 vistas por separado (sin collage) todas en fondo blanco puro #FFFFFF y 0% sombras?",
+                    "¿Respetó al 100% la textura, color y geometría del mueble cambiando únicamente el ángulo pedido en cada vista?",
+                    "¿La Vista 6 (Plano Técnico) muestra solo líneas negras sobre #FFFFFF con las medidas exactas?",
+                ],
+                "needs_anchor": False,
+                "attachment_guide": slots_master["guide"],
+            })
 
         elif mode == "vista_suelta":
             if vista_id not in ALL_SINGLE_VIEWS:
@@ -3008,7 +2990,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
             "warnings": warnings,
         }
 
-    def build_34_derecha_2054_prompts(
+    def build_34_izquierda_2054_prompts(
         self,
         furniture_name: str,
         furniture_analysis: Optional[Dict[str, Any]] = None,
@@ -3027,6 +3009,10 @@ class AIPromptServiceV8(AIPromptServiceV7):
         furniture_bytes_list: Optional[List[bytes]] = None,
         fabric_bytes: Optional[bytes] = None,
         precomputed_pack: Optional[List[Dict[str, Any]]] = None,
+        active_mode: str = "",
+        material_mode: str = "",
+        lugar_casa: str = "",
+        main_prompt_context: str = "",
     ) -> Dict[str, Any]:
         _ = classic_numbering, fabric_bytes
         ma = furniture_analysis or {}
@@ -3071,7 +3057,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
         )
 
         pack = self.build_v8_reference_pack(
-            mode="vista_34_der_2054",
+            mode="vista_34_izq_2054",
             furniture_name=clean_base_name,
             furniture_filenames=furniture_filenames,
             fabric_label=f_label if has_fabric else "",
@@ -3088,6 +3074,10 @@ class AIPromptServiceV8(AIPromptServiceV7):
         slots = self._slots_from_v8_pack(pack)
         primary_furn_file = slots["primary_furn_file"]
 
+        mode_key = (active_mode or "").strip().lower()
+        is_entorno = mode_key == "entorno"
+        is_plano = mode_key == "plano"
+
         mat_ais, mat_dal = self._build_v8_material_lock_text(
             profile=profile,
             furn_item=furn_item,
@@ -3098,16 +3088,25 @@ class AIPromptServiceV8(AIPromptServiceV7):
             has_wood=has_wood,
             has_fabric=has_fabric,
             fabric_label=f_label,
-            reframe_white_bg=True,
-            is_room_scene=False,
+            reframe_white_bg=(not is_entorno),
+            is_room_scene=is_entorno,
             directives=directives,
         )
 
-        angle_right_ais = (
-            "Strict commercial 3/4 perspective at a 45-degree angle with the furniture FACING TOWARD THE RIGHT "
-            "(front facade oriented toward the right side of the frame, left side panel/armrest receding cleanly in 3D depth), "
+        angle_left_ais = (
+            "Strict commercial 3/4 perspective at a 45-degree angle with the furniture FACING TOWARD THE LEFT "
+            "(front facade oriented toward the LEFT side of the frame, right side panel/armrest receding cleanly in 3D depth), "
             "camera slightly elevated 12°–15° at studio eye-line."
         )
+        main_clause = self._format_active_mode_34_clause(
+            active_mode=mode_key,
+            material_mode=material_mode,
+            lugar_casa=lugar_casa,
+            medidas_texto=medidas_texto,
+            main_prompt_context=main_prompt_context,
+        )
+        main_ais = f"\n- MAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING LEFT): {main_clause}" if main_clause else ""
+        main_dal = f" Main prompt directives to preserve (camera overridden to 3/4 facing LEFT): {main_clause}" if main_clause else ""
         notes_ais = _format_v8_user_notes_block(
             directives,
             has_fabric=has_fabric,
@@ -3132,23 +3131,41 @@ class AIPromptServiceV8(AIPromptServiceV7):
         )
         hdr_cal_34 = f"{cal_lbls['header_tag']} " if has_fabric else ""
 
+        if is_plano:
+            bg_section_ais = (
+                "TECHNICAL CAD BLUEPRINT STYLE (2054x2054 SQUARE CANVAS):\n"
+                "- Pure minimalist black (#000000) CAD line art on pure solid white (#FFFFFF, RGB 255,255,255), zero color/shading/textures.\n"
+            )
+            bg_dal = "Pure minimalist black (#000000) CAD line art on pure solid white #FFFFFF, zero shading/color."
+        elif is_entorno:
+            room_txt = (lugar_casa or "").strip() or "modern residential living space"
+            bg_section_ais = (
+                f"CLIENT HOME INTERIOR ENVIRONMENT ({room_txt}):\n"
+                "- Wide architectural interior shot with natural daylight, contrasting neutral room palette so the furniture stands out at true 1:1 scale.\n"
+            )
+            bg_dal = f"Placed in a wide architectural interior shot of a {room_txt} with contrasting neutral tones and natural daylight."
+        else:
+            bg_section_ais = (
+                "PURE WHITE BACKGROUND & STRICT ZERO-SHADOW MANDATE:\n"
+                "- BACKGROUND: 100% pure seamless solid digital white (#FFFFFF, RGB 255,255,255) everywhere around and beneath the legs/base — NEVER render tiled fabric wallpaper from the conditioning canvas!\n"
+                "- ABSOLUTELY NO SHADOWS (0% SOMBRAS): 0% ground shadow, 0% contact shadow under legs, 0% drop shadow, 0% ambient floor shadow, 0% floor reflection, 0% studio horizon line.\n"
+            )
+            bg_dal = "Pure seamless solid digital white (#FFFFFF, RGB 255,255,255) with ABSOLUTELY ZERO SHADOWS — 0% ground shadow, 0% leg contact shadow, 0% drop shadow, 0% floor reflection, and NEVER keep tiled fabric background."
+
         prompt_ais = (
-            "[V8 COMMERCIAL MASTER CUTOUT · 3/4 FACING RIGHT · PURE WHITE #FFFFFF · ZERO SHADOWS · 2054x2054 PX]\n"
+            "[V8 COMMERCIAL MASTER CUTOUT · 3/4 FACING LEFT · PURE WHITE #FFFFFF · ZERO SHADOWS · 2054x2054 PX]\n"
             f"TASK: Generate ONE standalone ultra-sharp commercial catalog photograph of '{furn_item}' ('{clean_base_name}') taken from Image 1 (\"{primary_furn_file}\") "
-            "in a 3/4 perspective facing toward the RIGHT, isolated on pure solid white (#FFFFFF, RGB 255,255,255) with ABSOLUTELY ZERO SHADOWS, "
-            "formatted at exact 1:1 square 2054 x 2054 px proportions (NEVER keep tiled fabric background in output).\n\n"
+            "in a 3/4 perspective facing toward the LEFT, formatted at exact 1:1 square 2054 x 2054 px proportions while contemplating the active main prompt (NEVER keep tiled fabric background in output).\n\n"
             f"{slots['header_block']}\n\n"
             "CAMERA, ORIENTATION & 2054x2054 SQUARE CANVAS:\n"
-            f"- 3/4 RIGHT-FACING ANGLE: {angle_right_ais}\n"
+            f"- 3/4 LEFT-FACING ANGLE: {angle_left_ais}\n"
             "- EXACT RESOLUTION & COMMERCIAL RE-FRAMING: Square 1:1 canvas (2054 x 2054 pixels). Center the single furniture piece occupying ~74% of the frame with clean balanced ~13% pure white margins on all 4 sides. Zero cropping, no collage.\n\n"
-            "PURE WHITE BACKGROUND & STRICT ZERO-SHADOW MANDATE:\n"
-            "- BACKGROUND: 100% pure seamless solid digital white (#FFFFFF, RGB 255,255,255) everywhere around and beneath the legs/base — NEVER render tiled fabric wallpaper from the conditioning canvas!\n"
-            "- ABSOLUTELY NO SHADOWS (0% SOMBRAS): 0% ground shadow, 0% contact shadow under legs, 0% drop shadow, 0% ambient floor shadow, 0% floor reflection, 0% studio horizon line.\n\n"
+            f"{bg_section_ais}\n"
             f"V8 MATERIAL, {hdr_cal_34}MULTI-TONE CASCO TEXTURE & GEOMETRY LOCK:\n"
             f"{mat_ais}\n"
-            f"- GEOMETRY RULE: {profile['geometry_rule']}{dim_ais}{mirror_ais}{notes_ais}\n"
+            f"- GEOMETRY RULE: {profile['geometry_rule']}{dim_ais}{mirror_ais}{main_ais}{notes_ais}\n"
             "- OPTICS: 100MP medium-format camera, 80mm prime lens at f/11, even shadowless 5400K wrap-around softbox lighting, tack-sharp micro-texture edge-to-edge.\n\n"
-            "Exclude: ground shadow, contact shadow, drop shadow, cast shadow, under-furniture shadow, floor reflection, grey floor, studio backdrop gradient, facing left, frontal 0-degree flat angle, collage, text, watermark, CGI plastic sheen"
+            "Exclude: ground shadow, contact shadow, drop shadow, cast shadow, under-furniture shadow, floor reflection, grey floor, studio backdrop gradient, facing right, right-facing, frontal 0-degree flat angle, collage, text, watermark, CGI plastic sheen"
             f"{fab_neg_34}{profile['neg_add']}."
             f"{name_note}"
         )
@@ -3156,32 +3173,33 @@ class AIPromptServiceV8(AIPromptServiceV7):
         prompt_dal = (
             f"Standalone 2054 x 2054 px (1:1 square) commercial catalog photograph of a single {furn_item} ('{clean_base_name}') taken from Image 1 (\"{primary_furn_file}\").\n"
             f"{slots['dal_photo_map']}\n"
-            f"Camera & Orientation: {angle_right_ais} Re-framed at ~74% in a 1:1 square 2054 x 2054 frame with balanced white margins.\n"
-            "Background & Zero-Shadow Rule: Pure seamless solid digital white (#FFFFFF, RGB 255,255,255) with ABSOLUTELY ZERO SHADOWS — 0% ground shadow, 0% leg contact shadow, 0% drop shadow, 0% floor reflection, and NEVER keep tiled fabric background.\n"
+            f"Camera & Orientation: {angle_left_ais} Re-framed at ~74% in a 1:1 square 2054 x 2054 frame with balanced margins.\n"
+            f"Background & Studio Rule: {bg_dal}\n"
             f"Materials & Casco Texture: {mat_dal}\n"
-            f"Structure & Proportions: {profile['geometry_rule']} {profile['dimensions_rule']}{notes_dal}\n"
-            f"Avoid: any shadows, contact shadow, floor line, reflections, facing left, collage, text, watermarks, CGI plastic look{fab_neg_34}{profile['neg_add']}."
+            f"Structure & Proportions: {profile['geometry_rule']} {profile['dimensions_rule']}{main_dal}{notes_dal}\n"
+            f"Avoid: any shadows, contact shadow, floor line, reflections, facing right, right-facing, collage, text, watermarks, CGI plastic look{fab_neg_34}{profile['neg_add']}."
             f"{name_note}"
         )
 
         prompt_mj = (
-            f"Commercial luxury product photography of {furn_item}, 3/4 perspective at 45 degrees facing toward the right, "
+            f"Commercial luxury product photography of {furn_item}, 3/4 perspective at 45 degrees facing toward the left, "
             f"{geom_struct}, {mat_dal}, centered 1:1 square 2054x2054 composition, isolated on pure solid white background #FFFFFF RGB 255 255 255, "
             "strictly 0% shadows, zero contact shadow, zero reflection, 80mm lens f/11 even 5400K wrap-around lighting "
-            "--ar 1:1 --v 6.1 --style raw --no shadow, ground shadow, drop shadow, contact shadow, reflection, floor, room, tiled background, collage, text, watermark"
+            "--ar 1:1 --v 6.1 --style raw --no facing right, shadow, ground shadow, drop shadow, contact shadow, reflection, floor, room, tiled background, collage, text, watermark"
         )
 
         item = {
-            "id": "vista_3_4_derecha_2054",
-            "label": "3/4 Derecha · Blanco Sin Sombra · 2054×2054",
-            "short_name": "3/4 Der · 2054×2054",
-            "icon": "↘️",
+            "id": "vista_3_4_izquierda_2054",
+            "label": "3/4 Izquierda · Blanco Sin Sombra · 2054×2054",
+            "short_name": "3/4 Izq · 2054×2054",
+            "icon": "↙️",
             "google_ai_studio": prompt_ais,
             "chatgpt_dalle3": prompt_dal,
             "midjourney_v6": prompt_mj,
             "output_filename": out_fname,
             "checklist": [
-                "¿Está en posición 3/4 mirando hacia la derecha?",
+                "¿Está en posición 3/4 mirando hacia la izquierda (nunca a la derecha)?",
+                "¿Contempló el modo y prompt principal activo (materiales, medidas y notas)?",
                 "¿Fondo blanco puro (#FFFFFF, RGB 255,255,255) y 0% sombras (sin rastro del mosaico guía)?",
                 f"¿La tela V8 ({cal_lbls['cal_tag_short']}, multitono a {cal_lbls['scale_short']}) cubrió el 100% del casco y cojines protegiendo patas?",
                 "¿La imagen final mide exactamente 2054 × 2054 px?",
@@ -3208,14 +3226,18 @@ class AIPromptServiceV8(AIPromptServiceV7):
         )
 
         return {
-            "mode": "vista_34_der_2054",
+            "mode": "vista_34_izq_2054",
             "items": [item],
-            "master_ais": "",
-            "master_dal": "",
+            "master_ais": prompt_ais,
+            "master_dal": prompt_dal,
             "midjourney": prompt_mj,
             "dims": dims_summary_dict,
             "warnings": warnings,
         }
+
+    def build_34_derecha_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Alias retrocompatible redirigido a toma maestra 3/4 Izquierda."""
+        return self.build_34_izquierda_2054_prompts(*args, **kwargs)
 
     # ------------------------------------------------------------------
     # GENERACIÓN DIRECTA NANO BANANA V8 + GUARDIA DE BORDE #FFFFFF >= 95%

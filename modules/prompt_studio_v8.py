@@ -1548,6 +1548,7 @@ def _clear_v8_form_state(ck: int) -> None:
     """
     clear_prefixes = (
         "v8_result",
+        "v8_last_main_prompt",
         "v8_last_photo_stem",
         "v8_last_sku",
         "v8_gen_id_",
@@ -2030,7 +2031,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 spinner_cal_txt = "+30% V8"
 
             # ESTRICTAMENTE LOS 3 ÚNICOS BOTONES DIRECTOS (GEMINI.md Regla 1):
-            # 1) 🚀 <Modo elegido> | 2) ↘️ 3/4 Derecha | 3) 🗑️ Borrar
+            # 1) 🚀 <Modo elegido> | 2) ↙️ 3/4 Izquierda | 3) 🗑️ Borrar
             b_go, b_34, b_clr = st.columns([1.15, 1.25, 0.95], gap="small")
             with b_go:
                 go = st.button(
@@ -2040,8 +2041,8 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     key=f"v8_btn_go_{ck}",
                 )
             with b_34:
-                btn_34_der = st.button(
-                    "↘️ 3/4 Derecha",
+                btn_34_izq = st.button(
+                    "↙️ 3/4 Izquierda",
                     use_container_width=True,
                     key=f"v8_btn_34_{ck}",
                 )
@@ -2089,14 +2090,14 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             )
             render_v8_photos_strip_76(thumbs, key_prefix=f"v8_{ck}")
 
-        # ------------------------------------------------------------------ BOTÓN 2: 3/4 DERECHA · BLANCO SIN SOMBRA · 2054x2054
-        if btn_34_der:
+        # ------------------------------------------------------------------ BOTÓN 2: 3/4 IZQUIERDA · CONTEMPLANDO PROMPT PRINCIPAL · 2054x2054
+        if btn_34_izq:
             target_furn_bytes = m_bytes or ([batch_views_files[0][1]] if batch_views_files else [])
             target_furn_names = m_names or ([batch_views_files[0][0]] if batch_views_files else [])
             if not target_furn_bytes:
                 status_slot.error("⚠️ Elige o sube la foto del mueble.")
             else:
-                status_slot.info(f"⏳ Calibrando tela ({spinner_cal_txt}) y generando 3/4 Derecha...")
+                status_slot.info(f"⏳ Calibrando tela ({spinner_cal_txt}) y generando 3/4 Izquierda...")
                 try:
                     copied_furn_files = [
                         resolve_copied_photo_filename(fn, f"mueble_{i + 1}.png")
@@ -2129,7 +2130,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         primary_filename=first_photo_name,
                     )
                     pack_34 = ai_prompt_service_v8.build_v8_reference_pack(
-                        mode="vista_34_der_2054",
+                        mode="vista_34_izq_2054",
                         furniture_name=name,
                         furniture_filenames=copied_furn_files,
                         furniture_bytes_list=target_furn_bytes,
@@ -2144,7 +2145,9 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         medidas_texto=medidas_final,
                         custom_notes=notas_clean,
                     )
-                    res = ai_prompt_service_v8.build_34_derecha_2054_prompts(
+                    prev_main = st.session_state.get("v8_last_main_prompt") or {}
+                    prev_main_txt = str(prev_main.get("prompt") or "") if isinstance(prev_main, dict) else ""
+                    res = ai_prompt_service_v8.build_34_izquierda_2054_prompts(
                         furniture_name=name,
                         furniture_analysis=f_ana,
                         wood_analysis=w_ana,
@@ -2160,6 +2163,10 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         furniture_bytes_list=target_furn_bytes,
                         fabric_bytes=fabric_bytes,
                         precomputed_pack=pack_34,
+                        active_mode=mode,
+                        material_mode=material_mode,
+                        lugar_casa=lugar_casa,
+                        main_prompt_context=prev_main_txt,
                     )
                     ref_imgs = [
                         _prepare_v8_zip_ref_entry(p)
@@ -2179,7 +2186,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         st.session_state["v8_last_sku"] = sku_code
                     st.session_state["v8_result"] = res
                     status_slot.empty()
-                    st.toast(f"✅ Prompt V8 3/4 Derecha listo: {name}")
+                    st.toast(f"✅ Prompt V8 3/4 Izquierda listo: {name}")
                 except Exception as e:  # noqa: BLE001
                     status_slot.error(f"❌ {e}")
 
@@ -2321,7 +2328,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         material_mode=material_mode,
                         wood_label=eff_wood_name,
                         fabric_label=(fabric_name if mode == "vistas_tela" else eff_fabric_name),
-                        white_bg_enabled=(mode != "hd"),
+                        white_bg_enabled=(not bool(hd_swatch_hint)),
                         classic_numbering=False,
                         batch_ref_bytes=batch_ref,
                         batch_views=copied_batch_views,
@@ -2349,6 +2356,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     st.session_state["v7_last_photo_stem"] = name
                     if sku_code:
                         st.session_state["v8_last_sku"] = sku_code
+                    first_main_p = (res.get("items") or [{}])[0].get("google_ai_studio") or res.get("master_ais") or ""
+                    st.session_state["v8_last_main_prompt"] = {
+                        "mode": mode,
+                        "furniture_name": name,
+                        "prompt": first_main_p,
+                    }
                     st.session_state["v8_result"] = res
                     status_slot.empty()
                     st.toast(f"✅ Prompts V8 listos ({mode_label}): {name}")

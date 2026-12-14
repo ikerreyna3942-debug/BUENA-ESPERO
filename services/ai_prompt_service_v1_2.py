@@ -30,7 +30,7 @@ V1_2_MODES: Dict[str, str] = {
     "solo_madera": "🪵 Solo Madera",
     "tela_madera": "🎨 Tela + Madera",
     "hd": "✨ Aumento HD",
-    "vistas_360": "🔄 Vistas (360)",
+    "vistas_360": "🔄 7 Vistas",
     "entorno": "🏠 Entorno",
 }
 
@@ -378,31 +378,40 @@ class AIPromptServiceV1_2:
         elif mode == "hd":
             guide = self._build_guide(f_files, ref_filenames=ref_filenames)
             furn_refs = _img_refs_str(1, num_furn)
+            dims_cfg = medidas_texto.strip() or "1:1 exact physical proportions from source"
+            cfg_specs = (
+                f"CONFIGURATION & DIMENSIONS (follow strictly, NEVER print text/numbers inside the image): "
+                f"Item={furn_item} ('{furniture_name}') | Dimensions (1:1 scale)={dims_cfg} | "
+                f"Setup=8K ultra-HD restoration, 2048 x 2048 px (1:1), pure solid white #FFFFFF, 0% shadows, 0% set glare, neutral D65, f/11 focus stacking"
+                + (f" | Notes={notas_usuario.strip()}" if notas_usuario.strip() else "")
+                + "."
+            )
             prompt_ais = (
-                f"GENERATE: Faithful 8K restoration & upscale ONLY of '{furniture_name}' ({furn_item}) from {furn_refs} at 2048 x 2048 px.{dim_note}\n"
+                f"GENERATE: Faithful 8K restoration & upscale ONLY of '{furniture_name}' ({furn_item}) from {furn_refs} on pure solid white #FFFFFF at 2048 x 2048 px.{dim_note}\n"
+                f"{cfg_specs}\n"
                 f"{_NO_MODIFY_MATERIAL_LOCK} Sharpen real weave/grain ({orig_color}; {orig_mats}) with zero color drift or invented patterns.\n"
                 f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
                 f"{cb_rule}\n"
-                f"Negative Prompt: modified fabric color, modified fabric texture, changed geometry, blur, melted texture, {pink_neg}, {_STUDIO_WHITE_NEG}"
+                f"Negative Prompt: modified fabric color, modified fabric texture, changed geometry, blur, melted texture, rendered text/dimensions, {pink_neg}, {_STUDIO_WHITE_NEG}"
             )
             prompt_mj = (
                 f"Crisp 8K commercial restoration of exact {furn_item}, centered on pure white #FFFFFF, 2048x2048, "
                 f"0% shadows, 0% set glare, neutral D65, preserve original color texture and geometry "
-                f"--iw 2.0 --ar 1:1 --style raw --stylize 0 --v 6.1 --no shadow, glare, pink cast, magenta tint, altered color"
+                f"--iw 2.0 --ar 1:1 --style raw --stylize 0 --v 6.1 --no shadow, glare, pink cast, magenta tint, altered color, text"
             )
             items = [
                 self._pack_single_item(
                     item_id="hd",
-                    label="✨ Aumento HD · 2048×2048",
-                    short_name="Aumento HD",
+                    label="✨ Aumento HD 8K · Fondo Blanco · 2048×2048",
+                    short_name="Aumento HD 8K",
                     icon="✨",
                     prompt_ais=prompt_ais,
                     prompt_mj=prompt_mj,
                     guide=guide,
                     checklist=[
-                        "¿Nitidez mejorada en 2048 × 2048 px sin alterar color, textura ni geometría?",
                         "¿Fondo blanco puro #FFFFFF sin sombras ni luces del set sobre el mueble?",
-                        "¿Cero tinte/filtro rosa o magenta?",
+                        "¿Nitidez 8K en 2048 × 2048 px respetando medidas 1:1 e indicaciones de configuración SIN texto dibujado en la foto?",
+                        "¿Cero alteración de color, textura ni geometría y cero tinte/filtro rosa o magenta?",
                     ],
                     notas_usuario=notas_usuario,
                     out_name=f"{safe_base}_HD_2048.png",
@@ -534,7 +543,7 @@ class AIPromptServiceV1_2:
                 )
             ]
 
-        else:  # vistas_360
+        else:  # vistas_360 -> 7 Vistas en 1 solo prompt
             has_fab = bool(fabric_name or fabric_filename)
             has_wood = bool(wood_name or wood_filename)
             guide = self._build_guide(
@@ -546,50 +555,53 @@ class AIPromptServiceV1_2:
             )
             furn_refs = _img_refs_str(1, num_furn)
             if has_fab or has_wood:
-                mat_line = "Apply provided material sample(s) consistently (~97% micro-scale weave, 0% hue shift); keep exact 3D geometry."
+                mat_line = "Apply ONLY the provided material sample(s) consistently (~97% micro-scale weave, 0% hue shift) across all 7 views; keep exact 3D geometry and unedited parts untouched."
                 mat_neg = "inconsistent material, generic fabric, changed geometry"
             else:
-                mat_line = f"{_NO_MODIFY_MATERIAL_LOCK} ({orig_color}; {orig_mats})."
+                mat_line = f"{_NO_MODIFY_MATERIAL_LOCK} ({orig_color}; {orig_mats}). Only rotate the camera cleanly for each requested view."
                 mat_neg = "modified fabric color, modified fabric texture, changed geometry"
 
-            views_spec = [
-                ("frontal", "🖼️ Frontal 0°", "Frontal 0°", "🖼️", "straight-on 0° front view"),
-                ("34_der", "📐 3/4 Derecha (45°)", "3/4 Derecha", "📐", "45° 3/4 view FACING TOWARD THE RIGHT"),
-                ("lateral", "↔️ Lateral 90°", "Lateral 90°", "↔️", "straight-on 90° right side profile"),
-                ("picada", "🔭 Picada Alta", "Picada Alta", "🔭", "35° elevated high-angle 3/4 view"),
-                ("cenital", "⬇️ Superior Cenital", "Cenital 90°", "⬇️", "strict 90° top-down overhead view"),
+            dims_bp_txt = medidas_texto.strip() or "exact 1:1 proportions from source"
+            p_ais = (
+                f"GENERATE: ALL 7 SEPARATE, STANDALONE 2048 x 2048 px commercial studio photos (NEVER a collage or grid) of exact '{furniture_name}' ({furn_item}, {geom_struct}) from {furn_refs} on pure solid white #FFFFFF.{dim_note}\n"
+                f"{mat_line}\n"
+                f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
+                "DELIVERY (7 SEPARATE STANDALONE FILES — NO COLLAGE / NO GRID):\n"
+                "If your platform supports emitting multiple separate standalone images in one turn, output ALL 7 standalone views right now (Vista 1 to Vista 7). "
+                "Otherwise output ONLY Vista 1 immediately and conclude with: \"📸 Vista 1 generada. Escribe 'foto' para generar la Vista 2 (3/4 Izquierda 45°).\" "
+                "— then emit each remaining standalone view one per turn when the user replies 'foto':\n"
+                "1. Vista 1 · Frontal 0°: Straight-on 0° front view on pure white #FFFFFF (0% shadows).\n"
+                "2. Vista 2 · 3/4 Izquierda 45°: 45° 3/4 view FACING TOWARD THE LEFT on pure white #FFFFFF (0% shadows).\n"
+                "3. Vista 3 · Lateral 90°: Strict 90° side profile elevation on pure white #FFFFFF (0% shadows).\n"
+                "4. Vista 4 · Picada Alta 65°: Elevated high-angle 3/4 view (~60°–65°) on pure white #FFFFFF (0% shadows).\n"
+                "5. Vista 5 · Superior Cenital 90°: Strict 90° top-down overhead plan view on pure white #FFFFFF (0% shadows).\n"
+                f"6. Vista 6 · Plano Técnico Isométrico: Pure black (#000000) CAD line art only on pure white #FFFFFF (0% color/shading), exact dimensions: {dims_bp_txt}.\n"
+                "7. Vista 7 · 3/4 Posterior / Trasera: Clean rear 3/4 view showing back & side depth on pure white #FFFFFF (0% shadows).\n"
+                f"{cb_rule}\n"
+                f"Negative Prompt: collage, grid, multiple views in one image, {mat_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
+            )
+            p_mj = (
+                f"Commercial catalog photo of exact {furn_item}, centered on pure white #FFFFFF, 2048x2048, "
+                f"0% shadows, 0% set glare, neutral D65, preserve original color texture and geometry --ar 1:1 --v 6.1 --style raw --no shadow, glare, pink filter, magenta cast, collage, text"
+            )
+            items = [
+                self._pack_single_item(
+                    item_id="vistas_7_master",
+                    label="🔄 7 Vistas · 1 Prompt · Fondo Blanco · 2048×2048",
+                    short_name="7 Vistas",
+                    icon="🔄",
+                    prompt_ais=p_ais,
+                    prompt_mj=p_mj,
+                    guide=guide,
+                    checklist=[
+                        "¿Entregó las 7 vistas por separado (sin collage) todas en fondo blanco puro #FFFFFF y 2048 × 2048 px?",
+                        "¿0% sombras (ni sobre el mueble) y sin iluminación/brillos del set?",
+                        "¿Color de tela, textura y geometría 100% intactos sin filtro rosa?",
+                    ],
+                    notas_usuario=notas_usuario,
+                    out_name=f"{safe_base}_7VISTAS_2048.png",
+                )
             ]
-            items = []
-            for vid, vlbl, vsname, vico, vdesc in views_spec:
-                p_ais = (
-                    f"GENERATE: Single standalone 2048 x 2048 px photo of exact '{furniture_name}' ({furn_item}, {geom_struct}) from {furn_refs} in a {vdesc}.{dim_note}\n"
-                    f"{mat_line}\n"
-                    f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
-                    f"{cb_rule}\n"
-                    f"Negative Prompt: {mat_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
-                )
-                p_mj = (
-                    f"Commercial photo of exact {furn_item}, {vdesc}, centered on pure white #FFFFFF, 2048x2048, "
-                    f"0% shadows, 0% set glare, neutral D65 --ar 1:1 --v 6.1 --style raw --no shadow, glare, pink filter, magenta cast, collage, text"
-                )
-                items.append(
-                    self._pack_single_item(
-                        item_id=f"v360_{vid}",
-                        label=f"{vlbl} · 2048×2048",
-                        short_name=vsname,
-                        icon=vico,
-                        prompt_ais=p_ais,
-                        prompt_mj=p_mj,
-                        guide=guide,
-                        checklist=[
-                            f"¿Ángulo {vsname} exacto en 2048 × 2048 px?",
-                            "¿Fondo blanco puro #FFFFFF sin sombras (ni sobre el mueble) y sin luces/brillos del set?",
-                            "¿Color de tela, textura y geometría exactos sin filtro rosa?",
-                        ],
-                        notas_usuario=notas_usuario,
-                        out_name=f"{safe_base}_{vid.upper()}_2048.png",
-                    )
-                )
 
         return {
             "mode": mode,
@@ -598,7 +610,7 @@ class AIPromptServiceV1_2:
             "target_px": V1_2_TARGET_PX,
         }
 
-    def build_34_derecha_2048_prompts(
+    def build_34_izquierda_2048_prompts(
         self,
         *,
         furniture_name: str,
@@ -614,8 +626,11 @@ class AIPromptServiceV1_2:
         medidas_texto: str = "",
         tipo_mueble: str = "",
         notas_usuario: str = "",
+        active_mode: str = "",
+        lugar_casa: str = "",
+        main_prompt_context: str = "",
     ) -> Dict[str, Any]:
-        """Botón directo ↘️ 3/4 Derecha · Fondo Blanco #FFFFFF · 0% Sombras/Luces · Sin Filtro Rosa · 2048×2048 px."""
+        """Botón directo ↙️ 3/4 Izquierda · Contemplando prompt principal · Fondo Blanco #FFFFFF · 0% Sombras/Luces · Sin Filtro Rosa · 2048×2048 px."""
         f_files = [str(x).strip() for x in (furniture_filenames or []) if str(x).strip()] or [furniture_name or "mueble.jpg"]
         num_furn = len(f_files)
         ma = furniture_analysis or {}
@@ -662,45 +677,74 @@ class AIPromptServiceV1_2:
             mat_block = f"{_NO_MODIFY_MATERIAL_LOCK} ({orig_color}; {orig_mats})."
             mat_neg = "modified fabric color, modified fabric texture, changed geometry"
 
+        mode_key = (active_mode or "").strip().lower()
+        main_clause = AIPromptServiceV7._format_active_mode_34_clause(
+            active_mode=mode_key,
+            material_mode=mode_key if mode_key in ("solo_tela", "solo_madera", "tela_madera") else "",
+            lugar_casa=lugar_casa,
+            medidas_texto=medidas_texto,
+            main_prompt_context=main_prompt_context,
+        )
+        main_line = (
+            f"MAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING LEFT): {main_clause}\n"
+            if main_clause
+            else ""
+        )
+
+        is_entorno = mode_key == "entorno"
+        if is_entorno:
+            room = (lugar_casa or "").strip() or "Sala moderna luminosa"
+            bg_block = f"SCENE ({room}): Natural daylight, realistic floor contact shadows, tasteful neutral decor with the furniture as hero at 2048 x 2048 px."
+            bg_neg = "white studio backdrop, floating furniture, text, watermark, collage"
+        else:
+            bg_block = _WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK
+            bg_neg = _STUDIO_WHITE_NEG
+
         cb_rule = _color_balance_clause(notas_usuario)
         pink_neg = _pink_neg_clause(notas_usuario)
         safe_base = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in (furniture_name or "MUEBLE").upper()).strip("_") or "MUEBLE"
 
         prompt_ais = (
             f"GENERATE: Single standalone 2048 x 2048 px commercial photo of exact '{furniture_name}' ({furn_item}, {geom_struct}) from {furn_refs} "
-            f"at a 45° 3/4 angle FACING TOWARD THE RIGHT (never left, never flat front).{dim_note}\n"
+            f"at a 45° 3/4 angle FACING TOWARD THE LEFT (never right, never flat front).{dim_note}\n"
+            f"{main_line}"
             f"{mat_block}\n"
-            f"{_WHITE_NO_SHADOW_NO_SET_LIGHT_BLOCK}\n"
+            f"{bg_block}\n"
             f"{cb_rule}\n"
-            f"Negative Prompt: facing left, frontal flat angle, {mat_neg}, {pink_neg}, {_STUDIO_WHITE_NEG}"
+            f"Negative Prompt: facing right, right-facing, frontal flat angle, {mat_neg}, {pink_neg}, {bg_neg}"
         )
         prompt_mj = (
-            f"Commercial photo of exact {furn_item}, 3/4 angle facing right, centered on pure white #FFFFFF, 2048x2048, "
-            f"0% shadows, 0% set glare, neutral D65 --ar 1:1 --v 6.1 --style raw --no facing left, shadow, glare, pink filter, magenta cast, text"
+            f"Commercial photo of exact {furn_item}, 3/4 angle facing left, centered on pure white #FFFFFF, 2048x2048, "
+            f"0% shadows, 0% set glare, neutral D65 --ar 1:1 --v 6.1 --style raw --no facing right, shadow, glare, pink filter, magenta cast, text"
         )
 
         item = self._pack_single_item(
-            item_id="vista_34_der_2048",
-            label="↘️ 3/4 Derecha · Blanco Sin Sombra · 2048×2048",
-            short_name="3/4 Der · 2048×2048",
-            icon="↘️",
+            item_id="vista_34_izq_2048",
+            label="↙️ 3/4 Izquierda · Blanco Sin Sombra · 2048×2048",
+            short_name="3/4 Izq · 2048×2048",
+            icon="↙️",
             prompt_ais=prompt_ais,
             prompt_mj=prompt_mj,
             guide=guide,
             checklist=[
-                "¿Orientado en 3/4 mirando hacia la derecha en exactamente 2048 × 2048 px?",
+                "¿Orientado en 3/4 mirando hacia la izquierda (nunca a la derecha) en exactamente 2048 × 2048 px?",
+                "¿Contempló el modo y prompt principal activo (materiales, medidas y notas)?",
                 "¿Fondo blanco puro #FFFFFF, 0% sombras (ni sobre el mueble) y sin iluminación/brillos del set?",
                 "¿Color de tela, textura y geometría exactos sin filtro rosa?",
             ],
             notas_usuario=notas_usuario,
-            out_name=f"{safe_base}_34_DER_2048.png",
+            out_name=f"{safe_base}_34_IZQ_2048.png",
         )
         return {
-            "mode": "vista_34_der_2048",
+            "mode": "vista_34_izq_2048",
             "mueble_name": furniture_name or "Mueble",
             "items": [item],
             "target_px": V1_2_TARGET_PX,
         }
+
+    def build_34_derecha_2048_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Alias retrocompatible redirigido a toma maestra 3/4 Izquierda."""
+        return self.build_34_izquierda_2048_prompts(*args, **kwargs)
 
 
 ai_prompt_service_v1_2 = AIPromptServiceV1_2()

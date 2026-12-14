@@ -985,45 +985,44 @@ Negative Prompt: cartoon, 3D render, CGI, distorted scale, matching colors that 
             "chatgpt_dalle3": prompt_dal_v7
         })
 
-        # 1 SOLO PROMPT MAESTRO TOKEN-OPTIMIZADO PARA GOOGLE AI STUDIO / GEMINI WEB (Argon 4 / Pro / Nano Banana)
-        prompt_maestro_ais = f"""[MODEL: GOOGLE AI STUDIO / GEMINI (NANO BANANA / FLASH / PRO) | 7-PIECE COMPLETE COMMERCIAL CATALOG PACK]
-TASK: Generate a complete 7-piece commercial catalog series for the EXACT physical furniture piece from Image 1: 5 canonical product views on pure white background, followed by 1 technical isometric blueprint with dimensions, and concluding with 1 realistic client home environment photograph from a distant perspective.
+        # 1 SOLO PROMPT MAESTRO TOKEN-OPTIMIZADO PARA GOOGLE AI STUDIO / GEMINI WEB (Nano Banana / Flash / Pro)
+        prompt_maestro_ais = f"""[MODEL: GOOGLE AI STUDIO / GEMINI (NANO BANANA / FLASH / PRO) | 7-PIECE COMPLETE COMMERCIAL CATALOG PACK · PURE WHITE #FFFFFF]
+TASK: Generate ALL 7 SEPARATE, STANDALONE high-quality commercial studio photographs (NEVER a collage or grid) for the EXACT physical furniture piece from Image 1 on pure solid white background #FFFFFF (RGB 255,255,255) with 0% shadows.
 
 {ais_image_header}
 
 DIRECTIVES:
 {mat_directive_label} {mat_directive_body}
+- STRICT IDENTITY LOCK: DO NOT modify the furniture's texture, color, wood grain, finish, or 3D geometry in any view (unless an attached swatch explicitly specifies a material swap) — change ONLY the camera angle cleanly for each of the 7 requested views.
 2. 100% 3D GEOMETRY & SCALE FIDELITY: Strictly preserve the identical 3D model, joinery, and physical architecture ({geom_struct}) from Image 1. Enforce exact 1:1 real-world physical scale. {no_redesign_ais}{user_notes_ais}
-{ais_extra_block}3. PURE SOLID WHITE BACKGROUND & ZERO SHADOWS (VIEWS 1 TO 6): {white_bg.capitalize()}. STRICTLY ZERO GROUND SHADOWS, 0% drop shadows, 0% floor contact shadows, zero floor reflections. Pure crisp isolated product cutout on pure white void.
+{ais_extra_block}3. PURE SOLID WHITE BACKGROUND & ZERO SHADOWS (ALL 7 VIEWS): {white_bg.capitalize()}. STRICTLY ZERO GROUND SHADOWS, 0% drop shadows, 0% floor contact shadows, zero floor reflections across ALL 7 views.
 4. 8K COMMERCIAL PRODUCT PHOTOGRAPHY & REALISM: Shot on 100MP medium-format camera, 80mm prime lens at f/11 for edge-to-edge crystalline sharpness, balanced 5400K commercial studio lighting with soft fill, ultra-realistic photorealistic textures.
 
-EXECUTION (TURN-BY-TURN):
-Generate ONE single standalone image per turn. Never reply with text only, always output a NEW image.
-CRITICAL ROTATION RULE: Every new turn MUST show the SAME object from a DIFFERENT camera angle, as if the camera physically orbits the fixed object. NEVER repeat the previous angle and NEVER just re-output the reference photo. Image 1 is only the identity reference (shape, color, material), its camera angle is NOT the view you must reproduce.
-- CURRENT TURN: Generate ONLY Vista 1 (Frontal Directa 0°: {v21_a['vista_2_1_frontal']}. Preserving 100% identical color, texture, and geometry from Image 1 on solid pure white #FFFFFF with 0% ground shadows.).
-Conclude your response with: "📸 Vista 1 generada. Escribe 'foto' para generar la Vista 2 (3/4 Perspectiva Comercial 45°)."
-- Subsequent views (triggered ONLY by typing 'foto'; on each 'foto' output the next numbered view below and nothing else):
-  2. Vista 2: 3/4 Perspectiva Comercial 45° ({v21_a['vista_2_1_perspectiva']}. Preserving identical color, texture, and geometry from Vista 1 on pure white #FFFFFF with 0% ground shadows.).
-  3. Vista 3: Lateral Perfil Estricto 90° ({v21_a['vista_2_1_lateral']}. Preserving identical color, texture, and geometry from Vista 1 on pure white #FFFFFF with 0% ground shadows.).
-  4. Vista 4: Picada Alta / Semi-Cenital 65° ({v21_a['vista_2_1_picada_frontal']}. Preserving identical color, texture, and geometry from Vista 1 on pure white #FFFFFF with 0% ground shadows.).
-  5. Vista 5: Superior Cenital Plano 90° ({v21_a['vista_2_1_superior_cenital']}. Preserving identical color, texture, and geometry from Vista 1 on pure white #FFFFFF with 0% ground shadows.).
-  6. Vista 6: Dibujo Técnico Isométrico con Medidas (Plano lineal isométrico minimalista sin color ni sombras, fondo blanco #FFFFFF, flechas y cotas exactas: {resumen_medidas_ais}).
-  7. Vista 7: Fotografía en Entorno Realista - Casa de Cliente (Toma arquitectónica amplia de vista lejana, mueble a su escala 1:1 real, colores del entorno contrastantes con el producto para destacarlo, ambientado de forma realista con otros muebles como si fuera la casa de un cliente).
+EXECUTION (7 SEPARATE STANDALONE FILES — NO COLLAGE / NO GRID):
+CRITICAL ROTATION RULE: Every view MUST show the SAME object from a DIFFERENT camera angle, as if the camera physically orbits the fixed object. NEVER repeat the previous angle and NEVER just re-output Image 1 as-is.
+If your platform supports emitting multiple separate standalone images in one response, generate ALL 7 standalone views right now (Vista 1 through Vista 7). Otherwise generate ONLY Vista 1 immediately and conclude with: "📸 Vista 1 generada. Escribe 'foto' para generar la Vista 2 (3/4 Izquierda 45°)." — then emit each next numbered view one per turn when the user replies 'foto':
+  1. Vista 1: Frontal Directa 0° ({v21_a['vista_2_1_frontal']}. Preserving 100% identical color, texture, and geometry from Image 1 on solid pure white #FFFFFF with 0% ground shadows.).
+  2. Vista 2: 3/4 Izquierda 45° (Commercial 3/4 perspective ~45° FACING TOWARD THE LEFT; {v21_a['vista_2_1_perspectiva']}. Preserving identical color, texture, and geometry on pure white #FFFFFF with 0% ground shadows.).
+  3. Vista 3: Lateral Perfil Estricto 90° ({v21_a['vista_2_1_lateral']}. Preserving identical color, texture, and geometry on pure white #FFFFFF with 0% ground shadows.).
+  4. Vista 4: Picada Alta / Semi-Cenital 65° ({v21_a['vista_2_1_picada_frontal']}. Preserving identical color, texture, and geometry on pure white #FFFFFF with 0% ground shadows.).
+  5. Vista 5: Superior Cenital Plano 90° ({v21_a['vista_2_1_superior_cenital']}. Preserving identical color, texture, and geometry on pure white #FFFFFF with 0% ground shadows.).
+  6. Vista 6: Dibujo Técnico Isométrico con Medidas (Plano lineal isométrico minimalista en líneas negras #000000 sobre fondo blanco puro #FFFFFF sin color ni sombras, flechas y cotas exactas: {resumen_medidas_ais}).
+  7. Vista 7: 3/4 Posterior / Trasera (Clean rear 3/4 commercial view showing back structure/upholstery and side depth on pure solid white #FFFFFF with 0% ground shadows).
 
-Negative Prompt: ground shadows, floor shadows, drop shadows, floor reflection, grey floor, room in views 1-6, CGI, 3D render, cartoon, plastic, color shift, changed material, redesigned base, altered legs, cabinet doors, drawers, unwanted apron, distorted geometry, text, labels, watermark."""
+Negative Prompt: collage, grid, multiple views in one image, ground shadows, floor shadows, drop shadows, floor reflection, grey floor, room, interior background, CGI, 3D render, cartoon, plastic, color shift, modified texture, modified color, changed material, redesigned base, altered legs, cabinet doors, drawers, unwanted apron, distorted geometry, text, labels, watermark."""
 
         # 1 SOLO PROMPT MAESTRO PARA CHATGPT / OPENAI
-        prompt_maestro_dal = f"""Commercial catalog complete series: Generate ALL 7 SEPARATE STANDALONE catalog photographs and technical diagrams in sequence for the {furn_item} ('{furniture_name}'){dalle_title_suffix}.
+        prompt_maestro_dal = f"""Commercial catalog complete series: Generate ALL 7 SEPARATE STANDALONE high-quality studio catalog photographs (NEVER combine into a collage, grid, or split canvas) for the {furn_item} ('{furniture_name}'){dalle_title_suffix} on pure solid white #FFFFFF (0% shadows).
 
-Execute the image tool separately for EACH item below so they are outputted as 7 distinct, separate image files. DO NOT combine them into a collage, grid, or split canvas. Maintain 100% identical color, material texture, and geometry across all images.
+If your interface supports emitting multiple separate image files in one turn, generate all 7 standalone images now; otherwise output Image 1 now and each subsequent view one per turn when the user replies 'foto'. DO NOT modify original color, texture, or geometry unless a swatch is attached.
 
-1. FIRST IMAGE (View 1): Direct Front View (0° flat frontal elevation: {v21_a['vista_2_1_frontal']}).
-2. SECOND IMAGE (View 2): 3/4 Perspective View (45° angle: {v21_a['vista_2_1_perspectiva']}).
-3. THIRD IMAGE (View 3): Strict Lateral Side Profile (90° orthogonal: {v21_a['vista_2_1_lateral']}).
-4. FOURTH IMAGE (View 4): Elevated High-Angle Semi-Top View (60°-70°: {v21_a['vista_2_1_picada_frontal']}).
-5. FIFTH IMAGE (View 5): Pure 90-Degree Orthogonal Flat Overhead Top-Down View ({v21_a['vista_2_1_superior_cenital']}).
-6. SIXTH IMAGE (View 6): Technical Isometric Blueprint Drawing with Dimension Arrows ({resumen_medidas_ais}). Pure minimalist black line art on pure white background with zero color/shading.
-7. SEVENTH IMAGE (View 7): Distant Architectural Interior Photograph in Luxury Client Home. Wide-angle shot capturing the furniture piece to-scale ({resumen_medidas_ais}) in a furnished client home with contrasting room palette.
+1. FIRST IMAGE (View 1): Direct Front View (0° flat frontal elevation: {v21_a['vista_2_1_frontal']}) on pure white #FFFFFF (0% shadows).
+2. SECOND IMAGE (View 2): 3/4 Left Perspective View (45° facing toward the LEFT: {v21_a['vista_2_1_perspectiva']}) on pure white #FFFFFF (0% shadows).
+3. THIRD IMAGE (View 3): Strict Lateral Side Profile (90° orthogonal: {v21_a['vista_2_1_lateral']}) on pure white #FFFFFF (0% shadows).
+4. FOURTH IMAGE (View 4): Elevated High-Angle Semi-Top View (60°-70°: {v21_a['vista_2_1_picada_frontal']}) on pure white #FFFFFF (0% shadows).
+5. FIFTH IMAGE (View 5): Pure 90-Degree Orthogonal Flat Overhead Top-Down View ({v21_a['vista_2_1_superior_cenital']}) on pure white #FFFFFF (0% shadows).
+6. SIXTH IMAGE (View 6): Technical Isometric Blueprint Drawing with Dimension Arrows ({resumen_medidas_ais}). Pure minimalist black line art on pure white #FFFFFF with zero color/shading.
+7. SEVENTH IMAGE (View 7): Rear 3/4 Catalog View showing back structure/upholstery and side depth cleanly on pure solid white #FFFFFF (0% shadows).
 
 {dalle_mat_section}
 
@@ -1032,13 +1031,13 @@ Strictly duplicate the frozen physical prototype silhouette, joinery, and natura
 {user_directives_block if user_notes_clean else ""}
 
 Lighting & Environment:
-Set against a pure seamless solid digital white background (#FFFFFF) with 0% ground shadows, 0% drop shadows, 0% floor contact shadows for views 1-6. Studio strobe lighting (5400K). View 7 features natural residential client interior daylight.
-Negative Prompt: ground shadows in views 1-6, floor shadows, drop shadows, floor reflections, room in views 1-6, two-tone finish, altered legs, text, watermark."""
+Set ALL 7 views against a pure seamless solid digital white background (#FFFFFF, RGB 255,255,255) with 0% ground shadows, 0% drop shadows, 0% floor contact shadows, and 0% reflections. Studio strobe lighting (5400K).
+Negative Prompt: collage, grid, ground shadows, floor shadows, drop shadows, floor reflections, room, interior, modified texture, modified color, two-tone finish, altered legs, text, watermark."""
 
         return {
             "google_ai_studio": prompt_maestro_ais,
             "chatgpt_dalle3": prompt_maestro_dal,
-            "midjourney_v6": f"5 commercial luxury catalog shots of {furn_item}, {geom_struct}, white background #FFFFFF, {hardware_str} --no ground shadows, floor shadows --ar 16:9 --v 6.1 --style raw",
+            "midjourney_v6": f"7 commercial luxury catalog shots of {furn_item}, {geom_struct}, pure solid white background #FFFFFF, 0% shadows, {hardware_str} --no ground shadows, floor shadows, collage --ar 1:1 --v 6.1 --style raw",
             "individual_vistas": individual_results
         }
 
@@ -1411,13 +1410,21 @@ MANDATORY QUALITY DIRECTIVES:
         has_wood_sample = ma.get("has_wood_sample", False)
         wood_hd_directive = f"- TEXTURE & WOOD LOCK: Faithfully remaster and transfer the authentic wood species grain pattern from the wood reference photo ({materials_with_notes})." if has_wood_sample else f"- TEXTURE LOCK: Strictly retain the authentic wood species grain pattern ({materials_with_notes}). Do not replace with generic synthetic wood or fake flat veneer."
 
-        prompt_ais = f"""[TASK: 8K COMMERCIAL RESTORATION & ULTRA-HD MACRO CLARITY REMASTER]
-Generate a hyper-sharp, razor-focused, master-quality catalog commercial photograph of the {furn_item} ('{furniture_name}') from the reference image.
+        dims_cfg_v5 = (medidas_usuario or "").strip() or "1:1 exact physical proportions from reference"
+        cfg_line_v5 = (
+            f"CONFIGURATION & DIMENSIONS (follow strictly, NEVER print text/numbers on the image): "
+            f"Item={furn_item} ('{furniture_name}') | Exact 1:1 Dimensions={dims_cfg_v5} | "
+            f"Setup=8K ultra-HD restoration, 1:1 square catalog format, pure solid white #FFFFFF (RGB 255,255,255), 0% shadows, 0% reflections, f/11 focus stacking, 5400K neutral studio lighting."
+        )
+
+        prompt_ais = f"""[TASK: 8K COMMERCIAL RESTORATION · PURE WHITE #FFFFFF · CONFIGURATION & DIMENSIONS LOCK]
+Generate a hyper-sharp, razor-focused, master-quality catalog commercial photograph of the {furn_item} ('{furniture_name}') from the reference image on pure solid white background #FFFFFF (RGB 255,255,255) with 0% shadows.
 
 CRITICAL CLARITY DIRECTIVE (ZERO PIXELATION, ZERO BLUR):
 - ULTRA-RESOLUTION DETAIL: Completely eliminate all blur, noise, compression artifacts, and pixelation.
 - SHARPNESS & TEXTURE ENHANCEMENT: Render every individual wood fiber, finger-joint seam, butcher-block union, pore, satin sheen, and fabric weave thread in ultra-high tactile optical clarity.
 - FOCUS STACKING: Deep field-of-depth focus stacking (f/11). From front edge to back contours, every single plane is tack-sharp and crystalline.
+- {cfg_line_v5}
 
 STRICT PRESERVATION LOCK (ABSOLUTELY NO GEOMETRY OR COLOR DRIFT):
 - COLOR LOCK: Preserve the 100% exact original color hue, warmth, and saturation without cooling, warming, or tint shifts.
@@ -1425,24 +1432,25 @@ STRICT PRESERVATION LOCK (ABSOLUTELY NO GEOMETRY OR COLOR DRIFT):
 - GEOMETRY LOCK: Lock the exact physical dimensions, joinery, bevels, cushions, and silhouette ({geom_struct}). Do not redesign, reshape, or reconfigure any element.
 
 {user_directives_block if user_notes_clean else ""}
-ENVIRONMENT: Pristine solid pure white catalog studio background (#FFFFFF) with balanced soft studio fill.
+ENVIRONMENT: Pristine solid pure white catalog studio background (#FFFFFF, RGB 255,255,255) with 0% ground shadows, 0% contact shadows, 0% drop shadows, and 0% floor reflections.
 CAMERA & OPTICS:
 {hardware_str}
 
-Negative Prompt: blurry, out of focus, motion blur, soft focus, pixelated, low resolution, jpeg compression artifacts, noise, grain noise, flat wash, oversmoothed, plastic texture, fake wood, cartoon, CGI, 3D render, redesign, changed shape, altered colors, shifted tones, desaturated, discolored, warped lines, watermark, text, labels."""
+Negative Prompt: shadows, ground shadow, contact shadow, drop shadow, reflections, grey floor, room background, blurry, out of focus, motion blur, soft focus, pixelated, low resolution, jpeg compression artifacts, noise, grain noise, flat wash, oversmoothed, plastic texture, fake wood, cartoon, CGI, 3D render, redesign, changed shape, altered colors, shifted tones, desaturated, discolored, warped lines, watermark, rendered text, labels."""
 
-        prompt_dalle = f"""[COMMAND: ULTRA-HD 8K COMMERCIAL PRODUCT REMASTER]
+        prompt_dalle = f"""[COMMAND: ULTRA-HD 8K COMMERCIAL PRODUCT REMASTER · PURE WHITE #FFFFFF]
 [ENGINE: Disable CGI, Disable Octane Render, Medium Format Commercial RAW Photography]
 [FIDELITY MANDATE: ZERO color drift, ZERO geometry changes, ZERO texture loss]
-Create an ultra-sharp, high-definition catalog photograph remaster of the {furn_item} ('{furniture_name}').
+Create an ultra-sharp, high-definition catalog photograph remaster of the {furn_item} ('{furniture_name}') on pure solid white #FFFFFF (0% shadows).
+{cfg_line_v5}
 Optical details: Focus stacking, crystal-clear micro-texture showing authentic wood grain seams, pores, and fabric weave threads in razor-sharp focus.
 Materials: {materials_with_notes}.
 Geometry: {geom_struct}.
-Environment: Pure seamless white studio background (#FFFFFF).
+Environment: Pure seamless solid white studio background (#FFFFFF, RGB 255,255,255) with 0% shadows and 0% reflections.
 {user_directives_block if user_notes_clean else ""}
-Negative Prompt: pixelated, blurry, low-res, compression noise, smoothed texture, plastic, altered color, redesigned geometry, 3d render, cartoon, watermark, text."""
+Negative Prompt: shadows, contact shadow, reflections, room, pixelated, blurry, low-res, compression noise, smoothed texture, plastic, altered color, redesigned geometry, 3d render, cartoon, watermark, text."""
 
-        prompt_mj = f"8k commercial catalog hyper-detailed photograph of {furn_item}, {geom_struct}, authentic wood grain micro-texture, tack-sharp macro focus, zero blur, materials: {materials_with_notes}, solid white background #FFFFFF, {hardware_str} --ar 1:1 --v 6.1 --style raw --no blur, pixelated, noise, smooth plastic, altered geometry, text"
+        prompt_mj = f"8k commercial catalog hyper-detailed photograph of {furn_item}, {geom_struct}, authentic wood grain micro-texture, tack-sharp macro focus, zero blur, materials: {materials_with_notes}, pure solid white background #FFFFFF RGB 255 255 255, 0% shadows, {hardware_str} --ar 1:1 --v 6.1 --style raw --no shadow, blur, pixelated, noise, smooth plastic, altered geometry, text"
 
         return {
             "google_ai_studio": prompt_ais,

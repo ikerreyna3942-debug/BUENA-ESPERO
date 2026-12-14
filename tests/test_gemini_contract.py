@@ -176,9 +176,10 @@ class TestRule1CleanSingleLineUI(unittest.TestCase):
         self.assertIn('section[data-testid="stSidebar"]', src)
         self.assertIn('header[data-testid="stHeader"]', src)
         self.assertIn("display: none !important;", src)
-        self.assertIn("st.columns([1.15, 0.72, 3.13]", src)
+        self.assertIn("st.columns([1.05, 1.38, 2.57]", src)
         self.assertIn("st.selectbox(", src)
         self.assertIn('["🍌 V9 · NB3", "🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]', src)
+        self.assertIn('"🎬 Video 360°"', src)
         # Defensive stale session fallback to V9 (versión por defecto)
         self.assertIn('st.session_state["sidebar_version"] = "🍌 V9 · NB3"', src)
 
@@ -196,7 +197,7 @@ class TestRule1CleanSingleLineUI(unittest.TestCase):
         for rel, prefix in (("modules/prompt_studio_v7.py", "v7"), ("modules/prompt_studio_v8.py", "v8")):
             src = (REPO_ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("f\"🚀 {mode_label}\"", src, f"Primary generate button missing in {rel}")
-            self.assertIn('"↘️ 3/4 Derecha"', src, f"3/4 Derecha button missing in {rel}")
+            self.assertIn('"↙️ 3/4 Izquierda"', src, f"3/4 Izquierda button missing in {rel}")
             self.assertIn('"🗑️ Borrar"', src, f"Borrar button missing in {rel}")
             self.assertIn(f'key=f"{prefix}_btn_go_{{ck}}"', src)
             self.assertIn(f'key=f"{prefix}_btn_34_{{ck}}"', src)
@@ -457,17 +458,20 @@ class TestRule3UpholsteryAndMaster34RightStandard(unittest.TestCase):
             )
             self._assert_upholstery_clauses(r34["items"][0]["google_ai_studio"], "V8", "3/4 Derecha")
 
-    def test_master_34_derecha_clauses_and_exact_2054_pure_white_output_in_v7_and_v8(self) -> None:
+    def test_master_34_izquierda_clauses_and_exact_2054_pure_white_output_in_v7_and_v8(self) -> None:
         for version, svc in (("V7", v7), ("V8", v8)):
-            r34 = svc.build_34_derecha_2054_prompts(
+            r34 = svc.build_34_izquierda_2054_prompts(
                 furniture_name="SILLON_MAESTRO",
                 tipo_mueble="SILLON",
                 medidas_texto="85 cm frente x 88 cm fondo x 78 cm alto",
                 fabric_label="BOUCLE ARENA",
+                active_mode="hd",
+                main_prompt_context="Keep exact bouclé weave and 8K sharpness",
             )
             txt = r34["items"][0]["google_ai_studio"]
             up = txt.upper()
-            self.assertIn("FACING TOWARD THE RIGHT", txt, f"{version}: missing facing right clause")
+            self.assertIn("FACING TOWARD THE LEFT", txt, f"{version}: missing facing left clause")
+            self.assertIn("MAIN PROMPT CONTEXT", txt, f"{version}: missing main prompt context clause")
             self.assertIn("#FFFFFF", txt, f"{version}: missing #FFFFFF")
             self.assertIn("RGB 255,255,255", txt, f"{version}: missing RGB 255,255,255")
             self.assertIn("ZERO SHADOWS", up, f"{version}: missing ZERO SHADOWS clause")
