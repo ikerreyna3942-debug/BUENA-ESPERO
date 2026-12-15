@@ -3751,9 +3751,9 @@ class SheetsService:
                     raise RuntimeError("Los bytes de la imagen están vacíos.")
 
                 if target_px > 0:
-                    from services.ai_prompt_service_v8 import AIPromptServiceV8
+                    from services.ai_prompt_service_v9 import AIPromptServiceV9
 
-                    fmt = AIPromptServiceV8.format_image_2054_white(raw_payload, target_px=target_px)
+                    fmt = AIPromptServiceV9.format_image_2054_white(raw_payload, target_px=target_px)
                     out_bytes = fmt["png"]
                     out_filename = f"{norm_name}.png"
                     out_mime = "image/png"

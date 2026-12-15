@@ -50,10 +50,7 @@ jobs:
           print(f"Syntax/AST OK across {len(files)} files.")
           EOF
 
-      - name: Run V6 tests (test_unified.py)
-        run: python tests/test_unified.py
-
-      - name: Run V7 tests (test_v7.py)
+      - name: Run V7 engine tests (test_v7.py)
         run: python tests/test_v7.py
 
       - name: Run V8 tests (test_v8.py)

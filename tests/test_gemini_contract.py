@@ -113,17 +113,12 @@ def _isolated_streamlit_session(st_mod, on_rerun=None):
             st_mod.rerun = orig_rerun
 
 
-from modules.prompt_studio_v7 import (  # noqa: E402
-    FOLDER_MUEBLES_RENDER_DRIVE_ID as V7_RENDER_ID,
-    _FURNITURE_FOLDER_SPECS as V7_FOLDER_SPECS,
-    _clear_v7_form,
-)
-from modules.prompt_studio_v8 import (  # noqa: E402
-    FOLDER_MUEBLES_RENDER_DRIVE_ID as V8_RENDER_ID,
-    FOLDER_MUEBLES_SUBIR_DRIVE_ID as V8_SUBIR_ID,
-    _FURNITURE_FOLDER_SPECS as V8_FOLDER_SPECS,
-    _clear_v8_form,
-    render_v8_photos_strip_76,
+from modules.prompt_studio_v9 import (  # noqa: E402
+    FOLDER_MUEBLES_RENDER_DRIVE_ID as V9_RENDER_ID,
+    FOLDER_MUEBLES_SUBIR_DRIVE_ID as V9_SUBIR_ID,
+    _FURNITURE_FOLDER_SPECS as V9_FOLDER_SPECS,
+    _clear_v9_form,
+    render_v9_photos_strip_76,
 )
 from modules.ui_helpers import render_loaded_photos_strip  # noqa: E402
 from services import gemini_runtime, sheets_service  # noqa: E402
@@ -178,69 +173,69 @@ class TestRule1CleanSingleLineUI(unittest.TestCase):
         self.assertIn("display: none !important;", src)
         self.assertIn("st.columns([1.05, 1.38, 2.57]", src)
         self.assertIn("st.selectbox(", src)
-        self.assertIn('["🍌 V9 · NB3", "🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]', src)
-        self.assertIn('"🎬 Video 360°"', src)
+        self.assertIn('["🍌 V9 · NB3", "V1"]', src)
+        self.assertIn("🎬 Video 360°", src)
         # Defensive stale session fallback to V9 (versión por defecto)
         self.assertIn('st.session_state["sidebar_version"] = "🍌 V9 · NB3"', src)
 
-    def test_v7_and_v8_use_selectbox_inline_header_no_radio_and_no_duplicate_dims(self) -> None:
-        for rel in ("modules/prompt_studio_v7.py", "modules/prompt_studio_v8.py"):
-            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
-            self.assertNotIn("st.radio(", src, f"st.radio forbidden by GEMINI.md Rule 1 in {rel}")
-            self.assertIn("inline_header=True", src, f"inline_header=True missing in {rel}")
-            self.assertIn("st.selectbox(", src, f"st.selectbox missing in {rel}")
-            # Dimensions come solely from sku_banner (no duplicate dimension input widget in studio file)
-            self.assertNotIn('st.text_input("Medidas"', src, f"Duplicate dimension box in {rel}")
-            self.assertNotIn('st.text_input("Dimensiones"', src, f"Duplicate dimension box in {rel}")
+    def test_v9_uses_selectbox_inline_header_no_radio_and_no_duplicate_dims(self) -> None:
+        rel = "modules/prompt_studio_v9.py"
+        src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        self.assertNotIn("st.radio(", src, f"st.radio forbidden by GEMINI.md Rule 1 in {rel}")
+        self.assertIn("inline_header=True", src, f"inline_header=True missing in {rel}")
+        self.assertIn("st.selectbox(", src, f"st.selectbox missing in {rel}")
+        # Dimensions come solely from sku_banner (no duplicate dimension input widget in studio file)
+        self.assertNotIn('st.text_input("Medidas"', src, f"Duplicate dimension box in {rel}")
+        self.assertNotIn('st.text_input("Dimensiones"', src, f"Duplicate dimension box in {rel}")
 
-    def test_v7_and_v8_expose_3_direct_primary_buttons_and_no_synthetic_flux_ui_button(self) -> None:
-        for rel, prefix in (("modules/prompt_studio_v7.py", "v7"), ("modules/prompt_studio_v8.py", "v8")):
-            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("f\"🚀 {mode_label}\"", src, f"Primary generate button missing in {rel}")
-            self.assertIn('"↙️ 3/4 Izquierda"', src, f"3/4 Izquierda button missing in {rel}")
-            self.assertIn('"🗑️ Borrar"', src, f"Borrar button missing in {rel}")
-            self.assertIn(f'key=f"{prefix}_btn_go_{{ck}}"', src)
-            self.assertIn(f'key=f"{prefix}_btn_34_{{ck}}"', src)
-            self.assertIn(f'key="{prefix}_btn_clear"', src)
-            self.assertNotIn("Generar foto sintética", src, f"Synthetic FLUX UI button forbidden in {rel}")
-            self.assertNotIn("flux-studio-fallback", src, f"FLUX UI fallback button forbidden in {rel}")
+    def test_v9_exposes_3_direct_primary_buttons_and_no_synthetic_flux_ui_button(self) -> None:
+        rel = "modules/prompt_studio_v9.py"
+        src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        self.assertIn("f\"🚀 {mode_label}\"", src, f"Primary generate button missing in {rel}")
+        self.assertIn('"↘️ 3/4 Derecha"', src, f"3/4 Derecha button missing in {rel}")
+        self.assertIn('"🗑️ Borrar"', src, f"Borrar button missing in {rel}")
+        self.assertIn('key=f"v9_btn_go_{ck}"', src)
+        self.assertIn('key=f"v9_btn_34_{ck}"', src)
+        self.assertIn('key="v9_btn_clear"', src)
+        self.assertNotIn("Generar foto sintética", src, f"Synthetic FLUX UI button forbidden in {rel}")
+        self.assertNotIn("flux-studio-fallback", src, f"FLUX UI fallback button forbidden in {rel}")
 
-        # V8 defaults allow_flux_fallback=False on both image entrypoints
+        # V8/V9 defaults allow_flux_fallback=False on both image entrypoints
         sig_cat = inspect.signature(v8.generate_catalog_photo)
         sig_34 = inspect.signature(v8.generate_image_34_derecha_2054)
         self.assertIs(sig_cat.parameters["allow_flux_fallback"].default, False)
         self.assertIs(sig_34.parameters["allow_flux_fallback"].default, False)
 
-    def test_v8_76px_hover_zoom_preview_and_v7_preview_strip_contract(self) -> None:
+    def test_v9_76px_hover_zoom_preview_and_ui_helper_preview_strip_contract(self) -> None:
         sample = _make_sample_furniture_png()
         captured: list[str] = []
         orig_html = st_components.html
         try:
             st_components.html = lambda doc, **kw: captured.append(doc)
-            render_v8_photos_strip_76([("SOFA_TEST.png", sample, "Image 1")], key_prefix="contract_v8")
-            render_loaded_photos_strip([("SOFA_TEST.png", sample, "Image 1")], key_prefix="contract_v7")
+            render_v9_photos_strip_76([("SOFA_TEST.png", sample, "Image 1")], key_prefix="contract_v9")
+            render_loaded_photos_strip([("SOFA_TEST.png", sample, "Image 1")], key_prefix="contract_ui")
         finally:
             st_components.html = orig_html
 
         self.assertEqual(len(captured), 2)
-        v8_html, v7_html = captured[0], captured[1]
-        # V8: 76px x 76px with hover zoom + PNG copy
-        self.assertIn("width: 76px;", v8_html)
-        self.assertIn("height: 76px;", v8_html)
-        self.assertIn("transform: scale(", v8_html)
-        self.assertIn("🖼️ Copiar foto", v8_html)
-        self.assertNotIn("writeText", v8_html)
-        # V7: respects test_v7.py 120px strip + PNG copy (no writeText)
-        self.assertIn("width: 120px;", v7_html)
-        self.assertIn("height: 120px;", v7_html)
-        self.assertIn("🖼️ Copiar foto", v7_html)
-        self.assertNotIn("writeText", v7_html)
+        v9_html, ui_html = captured[0], captured[1]
+        # V9: 76px x 76px with hover zoom + PNG copy
+        self.assertIn("width: 76px;", v9_html)
+        self.assertIn("height: 76px;", v9_html)
+        self.assertIn("transform: scale(", v9_html)
+        self.assertIn("🖼️ Copiar foto", v9_html)
+        self.assertNotIn("writeText", v9_html)
+        # Shared helper strip: 120px strip + PNG copy (no writeText)
+        self.assertIn("width: 120px;", ui_html)
+        self.assertIn("height: 120px;", ui_html)
+        self.assertIn("🖼️ Copiar foto", ui_html)
+        self.assertNotIn("writeText", ui_html)
 
     def test_zero_credential_widgets_in_ui_modules(self) -> None:
         ui_files = (
             "main.py",
-            "modules/prompt_studio_v7.py",
-            "modules/prompt_studio_v8.py",
+            "modules/prompt_studio_v9.py",
+            "modules/prompt_studio_v1.py",
             "modules/alta_fotos_hub.py",
             "modules/odoo_catalog.py",
         )
@@ -262,9 +257,9 @@ class TestRule1CleanSingleLineUI(unittest.TestCase):
 
 
 class TestRule2ClearButtonPreservesModeAndSubOptions(unittest.TestCase):
-    """GEMINI.md Rule 2: Parameterized Borrar matrix across ALL 9 modes & sub-options for V7 & V8."""
+    """GEMINI.md Rule 2: Parameterized Borrar matrix across ALL 9 modes & sub-options for V9."""
 
-    def test_clear_v7_and_v8_preserve_all_modes_and_suboptions(self) -> None:
+    def test_clear_v9_preserves_all_modes_and_suboptions(self) -> None:
         all_modes = [
             "catalogo",
             "vista_suelta",
@@ -281,64 +276,36 @@ class TestRule2ClearButtonPreservesModeAndSubOptions(unittest.TestCase):
 
         with _isolated_streamlit_session(st):
             for idx, mode_key in enumerate(all_modes):
-                # --- V7 ---
                 st.session_state.clear()
-                v7_mode_label = V7_MODES[mode_key]
+                v9_mode_label = V8_MODES[mode_key]
                 st.session_state.update({
-                    "v7_keep_mode": v7_mode_label,
-                    "v7_keep_vista": "3/4 Derecha",
-                    "v7_keep_matmode": "Tela + madera",
-                    "v7_keep_room": "Sala",
-                    "v7_keep_folder": "📁 RENDER",
-                    "sku_input_v7": f"SKU-V7-{idx}",
-                    "field_tipo_v7": "SOFA",
-                    "field_medidas_v7": "220x95x82",
-                    "v7_notas_1": "Nota temporal V7",
-                    "v7_picked_mueble_1": {"name": "MUEBLE.jpg"},
-                    "v7_result": {"items": [{"x": 1}]},
-                    "v7_last_photo_stem": "MUEBLE",
-                    "v7_last_sku": f"SKU-V7-{idx}",
-                    "clear_key_v7": 1,
+                    "v9_keep_mode": v9_mode_label,
+                    "v9_keep_vista": "3/4 Derecha",
+                    "v9_keep_matmode": "Tela + madera",
+                    "v9_keep_room": "Sala",
+                    "v9_keep_folder": "📤 SUBIR",
+                    "v9_keep_extraer_34": True,
+                    "sku_input_v9": f"SKU-V9-{idx}",
+                    "field_tipo_v9": "SOFA",
+                    "field_medidas_v9": "220x95x82",
+                    "sku_loaded_data_v9": {"tipo_mueble": "SOFA"},
+                    "sku_last_searched_v9": f"SKU-V9-{idx}",
+                    "v9_notas_1": "Nota temporal V9",
+                    "v9_picked_mueble_1": {"name": "MUEBLE.jpg"},
+                    "v9_result": {"items": [{"x": 1}]},
+                    "v9_last_photo_stem": "MUEBLE",
+                    "clear_key_v9": 1,
                 })
-                _clear_v7_form(1)
-                self.assertEqual(st.session_state.get("v7_keep_mode"), v7_mode_label, f"V7 reset mode on {mode_key}")
-                self.assertEqual(st.session_state.get("v7_keep_vista"), "3/4 Derecha")
-                self.assertEqual(st.session_state.get("v7_keep_matmode"), "Tela + madera")
-                self.assertEqual(st.session_state.get("v7_keep_room"), "Sala")
-                self.assertEqual(st.session_state.get("v7_keep_folder"), "📁 RENDER")
-                self.assertEqual(st.session_state.get("clear_key_v7"), 2)
-                for cleared in ("sku_input_v7", "field_tipo_v7", "field_medidas_v7", "v7_notas_1", "v7_picked_mueble_1", "v7_result", "v7_last_photo_stem", "v7_last_sku"):
-                    self.assertNotIn(cleared, st.session_state, f"V7 failed to clear {cleared} on {mode_key}")
-
-                # --- V8 ---
-                st.session_state.clear()
-                v8_mode_label = V8_MODES[mode_key]
-                st.session_state.update({
-                    "v8_keep_mode": v8_mode_label,
-                    "v8_keep_vista": "3/4 Derecha",
-                    "v8_keep_matmode": "Tela + madera",
-                    "v8_keep_room": "Sala",
-                    "v8_keep_folder": "📤 SUBIR",
-                    "sku_input_v8": f"SKU-V8-{idx}",
-                    "field_tipo_v8": "SOFA",
-                    "field_medidas_v8": "220x95x82",
-                    "sku_loaded_data_v8": {"tipo_mueble": "SOFA"},
-                    "sku_last_searched_v8": f"SKU-V8-{idx}",
-                    "v8_notas_1": "Nota temporal V8",
-                    "v8_picked_mueble_1": {"name": "MUEBLE.jpg"},
-                    "v8_result": {"items": [{"x": 1}]},
-                    "v8_last_photo_stem": "MUEBLE",
-                    "clear_key_v8": 1,
-                })
-                _clear_v8_form(1)
-                self.assertEqual(st.session_state.get("v8_keep_mode"), v8_mode_label, f"V8 reset mode on {mode_key}")
-                self.assertEqual(st.session_state.get("v8_keep_vista"), "3/4 Derecha")
-                self.assertEqual(st.session_state.get("v8_keep_matmode"), "Tela + madera")
-                self.assertEqual(st.session_state.get("v8_keep_room"), "Sala")
-                self.assertEqual(st.session_state.get("v8_keep_folder"), "📤 SUBIR")
-                self.assertEqual(st.session_state.get("clear_key_v8"), 2)
-                for cleared in ("sku_input_v8", "field_tipo_v8", "field_medidas_v8", "sku_loaded_data_v8", "sku_last_searched_v8", "v8_notas_1", "v8_picked_mueble_1", "v8_result", "v8_last_photo_stem"):
-                    self.assertNotIn(cleared, st.session_state, f"V8 failed to clear {cleared} on {mode_key}")
+                _clear_v9_form(1)
+                self.assertEqual(st.session_state.get("v9_keep_mode"), v9_mode_label, f"V9 reset mode on {mode_key}")
+                self.assertEqual(st.session_state.get("v9_keep_vista"), "3/4 Derecha")
+                self.assertEqual(st.session_state.get("v9_keep_matmode"), "Tela + madera")
+                self.assertEqual(st.session_state.get("v9_keep_room"), "Sala")
+                self.assertEqual(st.session_state.get("v9_keep_folder"), "📤 SUBIR")
+                self.assertIs(st.session_state.get("v9_keep_extraer_34"), True)
+                self.assertEqual(st.session_state.get("clear_key_v9"), 2)
+                for cleared in ("sku_input_v9", "field_tipo_v9", "field_medidas_v9", "sku_loaded_data_v9", "sku_last_searched_v9", "v9_notas_1", "v9_picked_mueble_1", "v9_result", "v9_last_photo_stem"):
+                    self.assertNotIn(cleared, st.session_state, f"V9 failed to clear {cleared} on {mode_key}")
 
 
 class TestRule3UpholsteryAndMaster34RightStandard(unittest.TestCase):
@@ -458,20 +425,17 @@ class TestRule3UpholsteryAndMaster34RightStandard(unittest.TestCase):
             )
             self._assert_upholstery_clauses(r34["items"][0]["google_ai_studio"], "V8", "3/4 Derecha")
 
-    def test_master_34_izquierda_clauses_and_exact_2054_pure_white_output_in_v7_and_v8(self) -> None:
+    def test_master_34_derecha_clauses_and_exact_2054_pure_white_output_in_v7_and_v8(self) -> None:
         for version, svc in (("V7", v7), ("V8", v8)):
-            r34 = svc.build_34_izquierda_2054_prompts(
+            r34 = svc.build_34_derecha_2054_prompts(
                 furniture_name="SILLON_MAESTRO",
                 tipo_mueble="SILLON",
                 medidas_texto="85 cm frente x 88 cm fondo x 78 cm alto",
                 fabric_label="BOUCLE ARENA",
-                active_mode="hd",
-                main_prompt_context="Keep exact bouclé weave and 8K sharpness",
             )
             txt = r34["items"][0]["google_ai_studio"]
             up = txt.upper()
-            self.assertIn("FACING TOWARD THE LEFT", txt, f"{version}: missing facing left clause")
-            self.assertIn("MAIN PROMPT CONTEXT", txt, f"{version}: missing main prompt context clause")
+            self.assertIn("FACING TOWARD THE RIGHT", txt, f"{version}: missing facing right clause")
             self.assertIn("#FFFFFF", txt, f"{version}: missing #FFFFFF")
             self.assertIn("RGB 255,255,255", txt, f"{version}: missing RGB 255,255,255")
             self.assertIn("ZERO SHADOWS", up, f"{version}: missing ZERO SHADOWS clause")
@@ -493,11 +457,9 @@ class TestRule4FoldersModelsParallelismResponsiveAndSecrets(unittest.TestCase):
     def test_drive_folder_ids_parallelism_bfs_models_and_responsive_css(self) -> None:
         self.assertEqual(sheets_service.RENDER_DRIVE_ID, "1Xc-gaDUJHNSd_XSTob3b39CNYoC9UreX")
         self.assertEqual(sheets_service.SUBIR_DRIVE_ID, "11_rR-qhgM02Sfx9zw7uHU5AwXvTpKD4p")
-        self.assertEqual(V8_RENDER_ID, "1Xc-gaDUJHNSd_XSTob3b39CNYoC9UreX")
-        self.assertEqual(V8_SUBIR_ID, "11_rR-qhgM02Sfx9zw7uHU5AwXvTpKD4p")
-        self.assertTrue(V8_FOLDER_SPECS["COTIZACION"]["drive_path"])
-        self.assertEqual(V7_RENDER_ID, "1Xc-gaDUJHNSd_XSTob3b39CNYoC9UreX")
-        self.assertTrue(V7_FOLDER_SPECS["COTIZACION"]["drive_path"])
+        self.assertEqual(V9_RENDER_ID, "1Xc-gaDUJHNSd_XSTob3b39CNYoC9UreX")
+        self.assertEqual(V9_SUBIR_ID, "11_rR-qhgM02Sfx9zw7uHU5AwXvTpKD4p")
+        self.assertTrue(V9_FOLDER_SPECS["COTIZACION"]["drive_path"])
         gitignore_lines = {
             ln.strip()
             for ln in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
@@ -508,12 +470,10 @@ class TestRule4FoldersModelsParallelismResponsiveAndSecrets(unittest.TestCase):
         self.assertTrue(len(gemini_runtime.VISION_MODELS) >= 3)
         self.assertTrue(all(isinstance(m[0], str) and m[0].startswith("gemini-") for m in gemini_runtime.VISION_MODELS))
 
-        v7_src = (REPO_ROOT / "modules/prompt_studio_v7.py").read_text(encoding="utf-8")
-        v8_src = (REPO_ROOT / "modules/prompt_studio_v8.py").read_text(encoding="utf-8")
+        v9_src = (REPO_ROOT / "modules/prompt_studio_v9.py").read_text(encoding="utf-8")
         main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
-        for label, src in (("V7", v7_src), ("V8", v8_src)):
-            self.assertIn("ThreadPoolExecutor", src, f"{label} missing ThreadPoolExecutor")
-            self.assertIn("get_multiple_drive_folders_files", src, f"{label} missing BFS Drive scan")
+        self.assertIn("ThreadPoolExecutor", v9_src, "V9 missing ThreadPoolExecutor")
+        self.assertIn("get_multiple_drive_folders_files", v9_src, "V9 missing BFS Drive scan")
         self.assertIn("@media (max-width: 640px)", main_src)
 
     def test_zero_hardcoded_secrets_in_v8_observability_and_ci(self) -> None:
@@ -533,6 +493,7 @@ class TestRule4FoldersModelsParallelismResponsiveAndSecrets(unittest.TestCase):
         all_prod_py = sorted(
             p for p in REPO_ROOT.rglob("*.py")
             if ".git" not in p.parts
+            and ".venv" not in p.parts
             and "__pycache__" not in p.parts
             and "tests" not in p.parts
         )
@@ -541,6 +502,8 @@ class TestRule4FoldersModelsParallelismResponsiveAndSecrets(unittest.TestCase):
             REPO_ROOT / "services" / "sheets_service.py",
             REPO_ROOT / "services" / "ai_prompt_service_v7.py",
             REPO_ROOT / "services" / "ai_prompt_service_v8.py",
+            REPO_ROOT / "services" / "ai_prompt_service_v9.py",
+            REPO_ROOT / "modules" / "prompt_studio_v9.py",
             REPO_ROOT / "modules" / "odoo_catalog.py",
             REPO_ROOT / "modules" / "alta_fotos_hub.py",
         }
@@ -605,20 +568,19 @@ class TestRule4FoldersModelsParallelismResponsiveAndSecrets(unittest.TestCase):
 
 
 class TestVersionRetentionContract(unittest.TestCase):
-    """Verify V1, V6 (+ internal V5 engine), V7, V8 remain importable & wired while obsolete V2–V5 files are absent."""
+    """Verify V9 (+ base engine V7/V8) and V1 remain importable & wired while retired duplicate UIs are absent."""
 
-    def test_kept_versions_importable_and_wired_and_obsolete_v2_v5_removed(self) -> None:
+    def test_kept_versions_importable_and_wired_and_obsolete_versions_removed(self) -> None:
         kept_modules = [
             "services.ai_prompt_service_v1",
             "modules.prompt_studio_v1",
-            "services.unified_prompt_service",
-            "services.ai_prompt_service_v5",
-            "modules.prompt_studio_unified",
             "services.ai_prompt_service_v7",
-            "modules.prompt_studio_v7",
             "services.ai_prompt_service_v8",
             "services.fabric_composer_v8",
-            "modules.prompt_studio_v8",
+            "services.ai_prompt_service_v9",
+            "services.turntable_v9",
+            "modules.prompt_studio_v9",
+            "modules.alta_fotos_hub",
             "modules.odoo_catalog",
             "services.observability",
         ]
@@ -628,9 +590,7 @@ class TestVersionRetentionContract(unittest.TestCase):
 
         main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
         for expected_wire in (
-            "modules.prompt_studio_v8",
-            "modules.prompt_studio_v7",
-            "modules.prompt_studio_unified",
+            "modules.prompt_studio_v9",
             "modules.prompt_studio_v1",
             "modules.odoo_catalog",
             "modules.alta_fotos_hub",
@@ -645,6 +605,13 @@ class TestVersionRetentionContract(unittest.TestCase):
             "modules/prompt_studio_v4.py",
             "services/ai_prompt_service_v4.py",
             "modules/prompt_studio_v5.py",
+            "services/ai_prompt_service_v5.py",
+            "modules/prompt_studio_unified.py",
+            "services/unified_prompt_service.py",
+            "modules/prompt_studio_v1_2.py",
+            "services/ai_prompt_service_v1_2.py",
+            "modules/prompt_studio_v7.py",
+            "modules/prompt_studio_v8.py",
         ]
         for rel in removed_files:
             self.assertFalse((REPO_ROOT / rel).exists(), f"Obsolete file should be removed: {rel}")
@@ -655,8 +622,8 @@ class TestVersionRetentionContract(unittest.TestCase):
 class TestBandwidthAndCloudDeployContract(unittest.TestCase):
     """Verify low-bandwidth on-demand media serving, 60s staging refresh, and Streamlit Cloud secrets bridge."""
 
-    def test_v8_and_v7_strips_serve_full_copy_via_media_url_without_inlining_base64(self) -> None:
-        import modules.prompt_studio_v8 as v8_mod
+    def test_v9_and_ui_strips_serve_full_copy_via_media_url_without_inlining_base64(self) -> None:
+        import modules.prompt_studio_v9 as v9_mod
         import modules.ui_helpers as ui_mod
         import os
 
@@ -670,23 +637,23 @@ class TestBandwidthAndCloudDeployContract(unittest.TestCase):
 
         captured: list[str] = []
         orig_html = st_components.html
-        orig_v8_reg = v8_mod.register_streamlit_media_url
+        orig_v9_reg = v9_mod.register_streamlit_media_url
         orig_ui_reg = ui_mod.register_streamlit_media_url
         try:
             st_components.html = lambda doc, **kw: captured.append(doc)
-            v8_mod.register_streamlit_media_url = lambda *a, **kw: "/media/test_v8_copy.png"
-            ui_mod.register_streamlit_media_url = lambda *a, **kw: "/media/test_v7_copy.png"
-            render_v8_photos_strip_76([("SOFA_HEAVY.png", heavy_png, "Image 1")], key_prefix="bw_v8")
+            v9_mod.register_streamlit_media_url = lambda *a, **kw: "/media/test_v9_copy.png"
+            ui_mod.register_streamlit_media_url = lambda *a, **kw: "/media/test_ui_copy.png"
+            render_v9_photos_strip_76([("SOFA_HEAVY.png", heavy_png, "Image 1")], key_prefix="bw_v9")
             render_loaded_photos_strip([("SOFA_HEAVY.png", heavy_png, "Image 1")], key_prefix="bw_v7")
         finally:
             st_components.html = orig_html
-            v8_mod.register_streamlit_media_url = orig_v8_reg
+            v9_mod.register_streamlit_media_url = orig_v9_reg
             ui_mod.register_streamlit_media_url = orig_ui_reg
 
         self.assertEqual(len(captured), 2)
         v8_html, v7_html = captured
-        self.assertIn("/media/test_v8_copy.png", v8_html)
-        self.assertIn("/media/test_v7_copy.png", v7_html)
+        self.assertIn("/media/test_v9_copy.png", v8_html)
+        self.assertIn("/media/test_ui_copy.png", v7_html)
         self.assertIn("__buenaCopyBlobCache", v8_html)
         self.assertIn("__buenaCopyBlobCache", v7_html)
         self.assertIn("sourceToPngBlob", v8_html)

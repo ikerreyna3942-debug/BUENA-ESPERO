@@ -727,7 +727,7 @@ def main():
         )
     with c_ver:
         if active_app == "🤖 Prompts + IA":
-            _valid_versions = ["🍌 V9 · NB3", "🤖 V8", "🧪 V1.2", "V7", "V6", "V1"]
+            _valid_versions = ["🍌 V9 · NB3", "V1"]
             if st.session_state.get("sidebar_version") not in _valid_versions:
                 st.session_state["sidebar_version"] = "🍌 V9 · NB3"
             c_v_sel, c_v_vid = st.columns([1.0, 0.95], gap="small", vertical_alignment="center")
@@ -749,15 +749,11 @@ def main():
                     key="btn_video_360_mode",
                     on_click=_toggle_video360_mode,
                 )
-            version = (
-                "V9" if "V9" in ver_raw
-                else "V8" if "V8" in ver_raw
-                else ("V1.2" if "V1.2" in ver_raw else ("V7" if "V7" in ver_raw else ver_raw))
-            )
+            version = "V9" if "V9" in ver_raw else "V1"
         else:
-            version = "V8"
+            version = "V9"
             if st.button("← Prompts", use_container_width=True, key="btn_back_prompts"):
-                st.session_state["v8_render_tick"] = int(st.session_state.get("v8_render_tick", 0)) + 1
+                st.session_state["v9_render_tick"] = int(st.session_state.get("v9_render_tick", 0)) + 1
                 st.session_state["_pending_active_app"] = "🤖 Prompts + IA"
                 st.rerun()
     with c_links:
@@ -804,22 +800,6 @@ def main():
         set_run_context("studio_v9")
         from modules.prompt_studio_v9 import render_prompt_studio_v9
         render_prompt_studio_v9()
-    elif version == "V8":
-        set_run_context("studio_v8")
-        from modules.prompt_studio_v8 import render_prompt_studio_v8
-        render_prompt_studio_v8()
-    elif version == "V1.2":
-        set_run_context("studio_v1_2")
-        from modules.prompt_studio_v1_2 import render_prompt_studio_v1_2
-        render_prompt_studio_v1_2()
-    elif version == "V7":
-        set_run_context("studio_v7")
-        from modules.prompt_studio_v7 import render_prompt_studio_v7
-        render_prompt_studio_v7()
-    elif version == "V6":
-        set_run_context("studio_v6")
-        from modules.prompt_studio_unified import render_prompt_studio_unified
-        render_prompt_studio_unified()
     else:
         set_run_context("studio_v1")
         from modules.prompt_studio_v1 import render_prompt_studio

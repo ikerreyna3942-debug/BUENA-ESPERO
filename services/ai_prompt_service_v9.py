@@ -37,16 +37,32 @@ NB3_RESOLUTIONS = ("1K", "2K", "4K", "8K")
 NB3_THINKING_LEVELS = ("minimal", "medium", "high")
 _NB3_MARKER = "[GEMINI NANO BANANA 3"
 
+CAMERA_LEVEL_LINE = (
+    "Camera strictly level (0° roll/tilt, zero Dutch angle, perfectly horizontal ground plane, "
+    "straight vertical edges/legs with zero crooked or skewed perspective)."
+)
+ORIENTATION_34_RIGHT_LINE = (
+    "Commercial 3/4 perspective (~35°–45°) with the furniture FACING TOWARD THE RIGHT "
+    "(front face and seat oriented toward the right side of the frame, left side panel receding in 3D depth; "
+    "NEVER facing left, NEVER flat 0° front)."
+)
+WHITE_BG_FRAME_QUALITY_BLOCK = (
+    "Pure seamless solid white #FFFFFF (RGB 255,255,255), 0% ground/contact/drop shadows, "
+    "0% floor reflections, centered on 2054x2054 px 1:1 canvas filling ~90% of the frame "
+    "(tight ~5% pure white margin around the full piece, never clipped), razor-sharp catalog focus "
+    "(80mm f/11 commercial studio lighting, crisp fabric weave & wood grain), no text or watermarks."
+)
+
 _VIEW_CAMERA_BRIEF: Dict[str, str] = {
-    "vista_frontal": "Straight-on front elevation (0°), eye-level, perfectly centered and symmetrical.",
-    "vista_perspectiva_3_4": "Classic 3/4 catalog perspective (~45° angle) showing front and side depth cleanly.",
-    "vista_3_4_derecha": "Clean 3/4 catalog view angled and facing toward the RIGHT (~35°–45°), showing front and right side depth.",
-    "vista_3_4_izquierda": "Clean 3/4 catalog view angled and facing toward the LEFT (~35°–45°), showing front and left side depth.",
-    "vista_lateral": "Strict 90° right side profile elevation (zero 3/4 rotation).",
-    "vista_lateral_izquierda": "Strict 90° left side profile elevation (zero 3/4 rotation).",
-    "vista_3_4_posterior": "Rear 3/4 perspective showing back upholstery/structure and side depth cleanly.",
-    "vista_picada_alta": "Elevated high-angle 3/4 shot (~60°–65° looking down) showing seat/top surface and front depth.",
-    "vista_superior_cenital": "Strict 90° top-down orthographic overhead view (flat plan perspective).",
+    "vista_frontal": f"Straight-on front elevation (0°), eye-level, perfectly centered and symmetrical. {CAMERA_LEVEL_LINE}",
+    "vista_perspectiva_3_4": f"{ORIENTATION_34_RIGHT_LINE} {CAMERA_LEVEL_LINE}",
+    "vista_3_4_derecha": f"{ORIENTATION_34_RIGHT_LINE} {CAMERA_LEVEL_LINE}",
+    "vista_3_4_izquierda": f"Clean 3/4 catalog view angled and facing toward the LEFT (~35°–45°), showing front and right side depth. {CAMERA_LEVEL_LINE}",
+    "vista_lateral": f"Strict 90° right side profile elevation (zero 3/4 rotation). {CAMERA_LEVEL_LINE}",
+    "vista_lateral_izquierda": f"Strict 90° left side profile elevation (zero 3/4 rotation). {CAMERA_LEVEL_LINE}",
+    "vista_3_4_posterior": f"Rear 3/4 perspective showing back upholstery/structure and side depth cleanly. {CAMERA_LEVEL_LINE}",
+    "vista_picada_alta": f"Elevated high-angle 3/4 shot (~60°–65° looking down) showing seat/top surface and front depth. {CAMERA_LEVEL_LINE}",
+    "vista_superior_cenital": "Strict 90° top-down orthographic overhead view (flat plan perspective, zero roll/tilt).",
 }
 
 
@@ -61,8 +77,8 @@ def build_nb3_directives(image_size: str = "2K", thinking_level: str = "high") -
     """Cabecera compacta de ajustes Nano Banana 3."""
     return (
         f"{_NB3_MARKER} · MODEL {NANO_BANANA_3_MODEL}]\n"
-        f"SETTINGS: {image_size}, 1:1, thinking={thinking_level}, "
-        'background="opaque" (solid #FFFFFF, RGB 255,255,255, 0% shadows), final 2054x2054 px.\n\n'
+        f"SETTINGS: {image_size}, 1:1 (2054x2054 px), thinking={thinking_level}, "
+        'background="opaque" (#FFFFFF, 0% shadows), fill ~90% centered (~5% white margin), level 0° horizon.\n\n'
     )
 
 
@@ -515,10 +531,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
     @staticmethod
     def _short_white_bg_line(is_white: bool) -> str:
         if is_white:
-            return (
-                "BACKGROUND: Center furniture (~74% of frame) on pure solid white #FFFFFF (RGB 255,255,255), "
-                "0% ground/contact/drop shadows, 0% floor reflections, 2054x2054 px, no text or watermarks."
-            )
+            return f"BACKGROUND & FRAMING: {WHITE_BG_FRAME_QUALITY_BLOCK}"
         return "BACKGROUND: Preserve the exact original background, scene lighting, and framing of Image 1."
 
     def _compose_nb3_prompt(
@@ -533,12 +546,15 @@ class AIPromptServiceV9(AIPromptServiceV8):
         notas_usuario: str = "",
         avoid_line: str = "",
         out_fname: str = "",
+        camera_line: str = "",
     ) -> str:
         lines: List[str] = [
             self._pack_image_map_line(pack),
             f"TASK: {task_line}",
             f"LOCK: {lock_line}",
         ]
+        if camera_line:
+            lines.append(f"CAMERA & HORIZON: {camera_line}")
         if medidas_texto and medidas_texto.strip():
             lines.append(f"DIMENSIONS (1:1 scale): {medidas_texto.strip()}.")
         if fabric_line:
@@ -636,12 +652,13 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 pack=pack,
                 task_line=f"Place the exact {furn_item} from Image 1 in a wide architectural photo of a {room}, using contrasting room tones so the furniture stands out cleanly.",
                 lock_line="Keep exact geometry, proportions, legs, seams, and true real-world 1:1 scale of Image 1.",
+                camera_line=CAMERA_LEVEL_LINE,
                 fabric_line=fab_line,
                 wood_line=wood_line,
                 bg_line="LIGHTING & LENS: Natural editorial interior lighting, furniture razor-sharp in focus, subtle background depth-of-field, no text or watermarks.",
                 medidas_texto=medidas_texto,
                 notas_usuario=notas_usuario,
-                avoid_line="altered furniture shape, oversized/undersized scale, color shift, washed-out fabric, clutter, text, watermarks.",
+                avoid_line="tilted horizon, Dutch angle, crooked legs, altered furniture shape, oversized/undersized scale, color shift, washed-out fabric, clutter, text, watermarks.",
                 out_fname=out_fname,
             )
             return self._build_nb3_item_dict(
@@ -656,16 +673,25 @@ class AIPromptServiceV9(AIPromptServiceV8):
             )
 
         cam_txt = _VIEW_CAMERA_BRIEF.get(view_id, _VIEW_CAMERA_BRIEF["vista_3_4_derecha"])
+        avoid_dir = (
+            "facing left, left-facing, flat frontal 0-degree angle, "
+            if view_id in ("vista_3_4_derecha", "vista_perspectiva_3_4")
+            else ""
+        )
         body = self._compose_nb3_prompt(
             pack=pack,
             task_line=f"Render the exact {furn_item} from Image 1 in this camera angle: {cam_txt}",
             lock_line="Preserve every structural detail, silhouette, seams, cushion count, folds, and legs from Image 1 with zero redesign.",
+            camera_line=CAMERA_LEVEL_LINE,
             fabric_line=fab_line,
             wood_line=wood_line,
             bg_line=self._short_white_bg_line(white_bg_enabled),
             medidas_texto=medidas_texto,
             notas_usuario=notas_usuario,
-            avoid_line="shadows, contact shadows, reflections, altered geometry, wrong camera angle, oversized fabric weave, flat solid paint, color shift, text, watermarks.",
+            avoid_line=(
+                f"{avoid_dir}tilted horizon, Dutch angle, crooked legs, tiny distant furniture, clipped edges, "
+                "shadows, contact shadows, reflections, altered geometry, wrong camera angle, oversized fabric weave, flat solid paint, color shift, text, watermarks."
+            ),
             out_fname=out_fname,
         )
         return self._build_nb3_item_dict(
@@ -707,6 +733,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
         furniture_bytes_list: Optional[List[bytes]] = None,
         fabric_bytes: Optional[bytes] = None,
         precomputed_pack: Optional[List[Dict[str, Any]]] = None,
+        rotate_to_34_right: bool = False,
     ) -> Dict[str, Any]:
         _ = classic_numbering, has_reference_imgs, api_key
         if mode not in MODES:
@@ -784,12 +811,12 @@ class AIPromptServiceV9(AIPromptServiceV8):
 
             views_block = (
                 "DELIVERY (7 SEPARATE STANDALONE FILES — NO COLLAGE / NO GRID):\n"
-                "Generate 7 separate standalone 1:1 images (2054x2054 px each). NEVER merge views into a collage or grid.\n"
+                "Generate 7 separate standalone 1:1 images (2054x2054 px each, filling ~90% of frame with ~5% pure white margin). NEVER merge views into a collage or grid.\n"
                 "If your platform supports emitting multiple separate images in one turn, output ALL 7 standalone views right now (Vista 1 to Vista 7). "
-                "Otherwise output Vista 1 immediately and conclude with: \"📸 Vista 1 generada. Escribe 'foto' para generar la Vista 2 (3/4 Izquierda 45°).\" "
+                "Otherwise output Vista 1 immediately and conclude with: \"📸 Vista 1 generada. Escribe 'foto' para generar la Vista 2 (3/4 Derecha 45°).\" "
                 "— then emit each next standalone view one per turn when the user replies 'foto':\n"
                 "1. Vista 1 · Frontal 0°: Straight-on front elevation (0°), eye-level, centered on pure white #FFFFFF (0% shadows).\n"
-                "2. Vista 2 · 3/4 Izquierda 45°: Classic 3/4 perspective (~45°) FACING TOWARD THE LEFT on pure white #FFFFFF (0% shadows).\n"
+                "2. Vista 2 · 3/4 Derecha 45°: Classic 3/4 perspective (~45°) FACING TOWARD THE RIGHT (front oriented right, left side receding cleanly) on pure white #FFFFFF (0% shadows).\n"
                 "3. Vista 3 · Lateral 90°: Strict 90° side profile elevation on pure white #FFFFFF (0% shadows).\n"
                 "4. Vista 4 · Picada Alta 65°: Elevated high-angle 3/4 view (~60°–65° looking down) on pure white #FFFFFF (0% shadows).\n"
                 "5. Vista 5 · Superior Cenital 90°: Strict 90° top-down overhead plan view on pure white #FFFFFF (0% shadows).\n"
@@ -804,16 +831,16 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     "from Image 1 on pure solid white background #FFFFFF (RGB 255,255,255) with 0% shadows."
                 ),
                 lock_line=lock_7,
+                camera_line=CAMERA_LEVEL_LINE,
                 fabric_line=fab_line,
                 wood_line=wood_line,
                 bg_line=(
-                    "BACKGROUND (ALL 7 VIEWS): Pure solid white #FFFFFF (RGB 255,255,255), 0% ground/contact/drop shadows, "
-                    "0% floor reflections, centered ~74% of 2054x2054 px frame, commercial 8K studio sharpness.\n"
+                    f"BACKGROUND & FRAMING (ALL 7 VIEWS): {WHITE_BG_FRAME_QUALITY_BLOCK}\n"
                     f"{views_block}"
                 ),
                 medidas_texto=medidas_texto,
                 notas_usuario=notas_clean,
-                avoid_line="collage, grid, split screen, multiple views in one image, shadows, contact shadows, reflections, room/colored background, modified texture, modified color, altered geometry, text, watermarks.",
+                avoid_line="collage, grid, split screen, multiple views in one image, tilted horizon, Dutch angle, crooked legs, tiny distant furniture, shadows, contact shadows, reflections, room/colored background, modified texture, modified color, altered geometry, text, watermarks.",
                 out_fname=f"{clean_base_name}.png",
             )
             items.append(
@@ -825,7 +852,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     prompt_body=body,
                     pack=pack,
                     checklist=[
-                        "¿Entregó las 7 vistas por separado (sin collage ni cuadrícula), todas en fondo blanco puro #FFFFFF y 0% sombras?",
+                        "¿Entregó las 7 vistas por separado (sin collage ni cuadrícula), todas derechas en fondo blanco puro #FFFFFF, llenando ~90% y 0% sombras?",
                         "¿Conservó 100% intacta la textura, color y geometría del mueble cambiando únicamente el ángulo pedido en cada vista?",
                         "¿La Vista 6 (Plano Técnico) muestra solo líneas negras sobre #FFFFFF con las medidas exactas?",
                     ],
@@ -869,12 +896,13 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 pack=pack,
                 task_line=task_txt,
                 lock_line=f"Keep exact 3D shape, seams, folds, proportions, and camera angle ({cam_lock}) of Image 1.",
+                camera_line=CAMERA_LEVEL_LINE,
                 fabric_line=fab_line,
                 wood_line=wood_line,
                 bg_line=self._short_white_bg_line(white_bg_enabled),
                 medidas_texto=medidas_texto,
                 notas_usuario=notas_clean,
-                avoid_line="oversized macro weave, flat solid color, color shift, altered geometry, shadows, reflections, extra objects, text, watermarks.",
+                avoid_line="tilted horizon, Dutch angle, crooked legs, tiny distant furniture, oversized macro weave, flat solid color, color shift, altered geometry, shadows, reflections, extra objects, text, watermarks.",
                 out_fname=f"{clean_base_name}.png",
             )
             items.append(
@@ -891,19 +919,36 @@ class AIPromptServiceV9(AIPromptServiceV8):
             )
 
         elif mode == "extraer":
+            if rotate_to_34_right:
+                task_ext = (
+                    f"Extract ONLY the {furn_item} from Image 1 onto a pure solid white #FFFFFF catalog background, "
+                    f"restoring crisp commercial sharpness and re-orienting cleanly to {ORIENTATION_34_RIGHT_LINE}"
+                )
+                lock_ext = "Keep exact silhouette, legs, cushions, folds, and original fabric/wood color and texture of Image 1 with zero redesign; rotate ONLY camera orientation to 3/4 facing RIGHT."
+                avoid_ext = "facing left, left-facing, flat frontal 0-degree angle, tilted horizon, Dutch angle, crooked legs, tiny distant furniture, shadows, drop shadows, contact shadows, reflections, blur, altered color, altered texture, altered geometry, room background, text, watermarks."
+                ext_label = "⬜ Fondo Blanco · ↘️ 3/4 Derecha · NB3"
+            else:
+                task_ext = (
+                    f"Extract ONLY the {furn_item} from Image 1 onto a pure solid white #FFFFFF catalog background, "
+                    "straightening any tilted horizon and restoring crisp commercial sharpness without changing color, texture, geometry, or original camera angle."
+                )
+                lock_ext = "Keep exact silhouette, legs, cushions, folds, original fabric/wood color and texture, and exact original camera angle of Image 1 (straighten horizon roll only)."
+                avoid_ext = "tilted horizon, Dutch angle, crooked legs, tiny distant furniture, shadows, drop shadows, contact shadows, reflections, blur, altered color, altered texture, altered geometry, room background, text, watermarks."
+                ext_label = "⬜ Fondo Blanco · NB3"
             body = self._compose_nb3_prompt(
                 pack=pack,
-                task_line=f"Extract ONLY the {furn_item} from Image 1 onto a pure solid white background without changing color, texture, or geometry.",
-                lock_line="Keep exact silhouette, legs, cushions, folds, original fabric/wood color and texture, and exact camera angle of Image 1.",
+                task_line=task_ext,
+                lock_line=lock_ext,
+                camera_line=CAMERA_LEVEL_LINE,
                 bg_line=self._short_white_bg_line(True),
                 notas_usuario=notas_clean,
-                avoid_line="shadows, drop shadows, contact shadows, reflections, altered color, altered texture, altered geometry, room background, text, watermarks.",
+                avoid_line=avoid_ext,
                 out_fname=f"{clean_base_name}.png",
             )
             items.append(
                 self._build_nb3_item_dict(
                     item_id="extraer",
-                    label="⬜ Fondo Blanco · NB3",
+                    label=ext_label,
                     short_name="Fondo Blanco",
                     icon="⬜",
                     prompt_body=body,
@@ -922,6 +967,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 task_txt = "Faithful 8K restoration & sharp upscale ONLY of the flat material swatch in Image 1. Sharpen real fibers/grain without inventing patterns."
                 lock_hd = "0% geometry change, 0% color shift, 0% brightness/hue drift, 0% new patterns. Keep exact full-bleed swatch framing of Image 1."
                 bg_hd = ""
+                cam_line_hd = ""
                 avoid_hd = "furniture, chair, sofa, redesign, new texture, color shift, plastic smoothing, blur, fake details, text, watermarks."
             else:
                 use_white_hd = True if white_bg_enabled else False
@@ -930,7 +976,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 cfg_parts = [
                     f"Item: {furn_item} ({clean_base_name})",
                     f"Dimensions (1:1 scale, do NOT render text on image): {dims_cfg}",
-                    f"Camera & framing: {cam_hd}, centered ~74% of 1:1 2054x2054 px square canvas",
+                    f"Camera & framing: {cam_hd}, centered filling ~90% (~5% white margin) of 1:1 2054x2054 px square canvas",
                     "Optics & studio setup: 8K ultra-HD medium-format 80mm f/11 focus stacking, neutral 5400K diffused lighting, crisp micro-weave & wood grain",
                 ]
                 if notas_clean:
@@ -945,8 +991,9 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     + " | ".join(cfg_parts) + "."
                 )
                 bg_hd = self._short_white_bg_line(use_white_hd)
+                cam_line_hd = CAMERA_LEVEL_LINE
                 avoid_hd = (
-                    "shadows, contact shadows, drop shadows, reflections, grey background, room background, "
+                    "tilted horizon, Dutch angle, crooked legs, tiny distant furniture, shadows, contact shadows, drop shadows, reflections, grey background, room background, "
                     if use_white_hd
                     else "changed background, "
                 ) + "redesign, new texture, color shift, plastic smoothing, blur, fake details, rendered text/dimensions, watermarks."
@@ -954,6 +1001,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 pack=pack,
                 task_line=task_txt,
                 lock_line=lock_hd,
+                camera_line=cam_line_hd,
                 fabric_line=fab_line,
                 wood_line=wood_line,
                 bg_line=bg_hd,
@@ -971,7 +1019,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     prompt_body=body,
                     pack=pack,
                     checklist=[
-                        "¿Fondo blanco puro #FFFFFF (RGB 255,255,255) y 0% sombras?",
+                        "¿Fondo blanco puro #FFFFFF (RGB 255,255,255), horizonte nivelado, ~90% de relleno y 0% sombras?",
                         "¿Nitidez 8K respetando medidas 1:1 e indicaciones de configuración SIN texto dibujado en la foto?",
                         "¿0% cambio de color, textura ni geometría del mueble?",
                     ],
@@ -1040,11 +1088,12 @@ class AIPromptServiceV9(AIPromptServiceV8):
                         pack=v_pack,
                         task_line=f'Edit Image 2 ("{v_file}"): replace 100% of its upholstery using the fabric in Image 1 ("{f_slot["filename"]}").',
                         lock_line='Keep the exact camera angle, silhouette, seams, folds, and wood/metal legs of Image 2.',
+                        camera_line=CAMERA_LEVEL_LINE,
                         fabric_line=fab_line,
                         bg_line=self._short_white_bg_line(True),
                         medidas_texto=medidas_texto,
                         notas_usuario=notas_clean,
-                        avoid_line="oversized weave, flat solid color, color shift, altered geometry, wrong angle, shadows, reflections, text, watermarks.",
+                        avoid_line="tilted horizon, Dutch angle, oversized weave, flat solid color, color shift, altered geometry, wrong angle, shadows, reflections, text, watermarks.",
                         out_fname=out_fn,
                     )
                 else:
@@ -1053,10 +1102,11 @@ class AIPromptServiceV9(AIPromptServiceV8):
                         pack=v_pack,
                         task_line=f'Edit Image 2 ("{v_file}"): match the exact color palette, material finish, and sheen of Image 1 ("{ref_slot["filename"]}").',
                         lock_line='Keep the exact camera angle, geometry, proportions, and details of Image 2 with 0% hue drift from Image 1.',
+                        camera_line=CAMERA_LEVEL_LINE,
                         bg_line=self._short_white_bg_line(True),
                         medidas_texto=medidas_texto,
                         notas_usuario=notas_clean,
-                        avoid_line="color shift, altered geometry, wrong camera angle, shadows, reflections, text, watermarks.",
+                        avoid_line="tilted horizon, Dutch angle, color shift, altered geometry, wrong camera angle, shadows, reflections, text, watermarks.",
                         out_fname=out_fn,
                     )
                 items.append(
@@ -1108,7 +1158,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
             "warnings": warnings,
         }
 
-    def build_34_izquierda_2054_prompts(
+    def build_34_derecha_2054_prompts(
         self,
         furniture_name: str,
         furniture_analysis: Optional[Dict[str, Any]] = None,
@@ -1132,7 +1182,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
         lugar_casa: str = "",
         main_prompt_context: str = "",
     ) -> Dict[str, Any]:
-        """Toma maestra 3/4 Izquierda · 2054x2054 px contemplando siempre el modo y prompt principal (NB3)."""
+        """Toma maestra 3/4 Derecha · 2054x2054 px (~90% relleno, 0% sombras, horizonte nivelado, NB3)."""
         _ = has_reference_imgs, classic_numbering
         ma = furniture_analysis or {}
         wa = wood_analysis or {}
@@ -1152,7 +1202,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
         profile = self.detect_furniture_profile(type_hint or furn_item, profile_search, ma.get("geometric_structure") or "")
 
         pack = precomputed_pack or self.build_v8_reference_pack(
-            mode="vista_34_izq_2054",
+            mode="vista_34_der_2054",
             material_mode=material_mode or "dual",
             furniture_name=furniture_name,
             furniture_filenames=furniture_filenames,
@@ -1180,36 +1230,33 @@ class AIPromptServiceV9(AIPromptServiceV8):
 
         is_entorno = mode_key == "entorno"
         is_plano = mode_key == "plano"
-        cam_left = (
-            "Strict commercial 3/4 perspective (~45° angle) with the furniture FACING TOWARD THE LEFT "
-            "(front facade oriented toward the LEFT side of the frame, right side panel/armrest receding cleanly in 3D depth; NEVER facing right, NEVER flat 0° front)."
-        )
 
         if is_plano:
             dim_req = f" Label ONLY these exact dimensions in cm: {medidas_texto.strip()}." if medidas_texto.strip() else ""
-            task_34 = f"Create a 2D isometric CAD technical line drawing of '{furn_item}' ('{clean_base_name}') from Image 1 in 3/4 perspective FACING TOWARD THE LEFT.{dim_req}"
+            task_34 = f"Create a 2D isometric CAD technical line drawing of '{furn_item}' ('{clean_base_name}') from Image 1 at {ORIENTATION_34_RIGHT_LINE}{dim_req}"
             bg_34 = "STYLE: Crisp pure black (#000000) CAD lines on pure solid white #FFFFFF background (2054x2054 px). Zero color, zero shading."
-            avoid_34 = "facing right, right-facing, 3D shading, colors, textures, gradients, watermarks."
+            avoid_34 = "facing left, left-facing, tilted horizon, 3D shading, colors, textures, gradients, watermarks."
         elif is_entorno:
             room = (lugar_casa or "").strip() or "modern luxury living space"
-            task_34 = f"Place the exact {furn_item} ('{clean_base_name}') from Image 1 in a wide architectural photo of a {room}, oriented at {cam_left}"
+            task_34 = f"Place the exact {furn_item} ('{clean_base_name}') from Image 1 in a wide architectural photo of a {room}, oriented at {ORIENTATION_34_RIGHT_LINE}"
             bg_34 = "LIGHTING & LENS: Natural editorial interior lighting, furniture razor-sharp in focus, contrasting room palette, 2054x2054 px."
-            avoid_34 = "facing right, right-facing, flat front 0-degree angle, altered furniture shape, color shift, clutter, text, watermarks."
+            avoid_34 = "facing left, left-facing, flat front 0-degree angle, tilted horizon, Dutch angle, crooked legs, altered furniture shape, color shift, clutter, text, watermarks."
         else:
             hd_tag = "ultra-sharp 8K restored " if mode_key == "hd" else ""
-            task_34 = f"Render ONE standalone {hd_tag}commercial catalog photo of the exact {furn_item} ('{clean_base_name}') from Image 1 at {cam_left}"
+            task_34 = f"Render ONE standalone {hd_tag}commercial catalog photo of the exact {furn_item} ('{clean_base_name}') from Image 1 at {ORIENTATION_34_RIGHT_LINE}"
             bg_34 = self._short_white_bg_line(True)
-            avoid_34 = "facing right, right-facing, frontal 0-degree flat angle, shadows, contact shadows, drop shadows, reflections, altered geometry, oversized fabric weave, flat solid paint, color shift, text, watermarks."
+            avoid_34 = "facing left, left-facing, frontal 0-degree flat angle, tilted horizon, Dutch angle, crooked legs, tiny distant furniture, clipped edges, shadows, contact shadows, drop shadows, reflections, altered geometry, oversized fabric weave, flat solid paint, color shift, text, watermarks."
 
         lock_34 = (
             "Preserve every structural detail, silhouette, seams, cushion count, folds, and legs from Image 1 with zero redesign."
-            + (f"\nMAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING LEFT): {mode_hint}" if mode_hint else "")
+            + (f"\nMAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING RIGHT): {mode_hint}" if mode_hint else "")
         )
 
         body = self._compose_nb3_prompt(
             pack=pack,
             task_line=task_34,
             lock_line=lock_34,
+            camera_line=CAMERA_LEVEL_LINE,
             fabric_line="" if is_plano else fab_line,
             wood_line="" if is_plano else wood_line,
             bg_line=bg_34,
@@ -1219,16 +1266,16 @@ class AIPromptServiceV9(AIPromptServiceV8):
             out_fname=f"{clean_base_name}.png",
         )
         item = self._build_nb3_item_dict(
-            item_id="vista_3_4_izquierda_2054",
-            label="↙️ 3/4 Izquierda · 2054×2054 · NB3",
-            short_name="3/4 Izquierda",
-            icon="↙️",
+            item_id="vista_3_4_derecha_2054",
+            label="↘️ 3/4 Derecha · 2054×2054 · NB3",
+            short_name="3/4 Derecha",
+            icon="↘️",
             prompt_body=body,
             pack=pack,
             checklist=[
-                "¿Está en posición 3/4 mirando hacia la izquierda (nunca a la derecha)?",
+                "¿Está en posición 3/4 mirando hacia la derecha (nunca a la izquierda) y perfectamente nivelado (0° inclinación)?",
                 "¿Contempló el modo y prompt principal activo (materiales, medidas, notas y configuración)?",
-                "¿Fondo blanco puro #FFFFFF y 0% sombras (o entorno/plano si ese es el modo principal) en 2054 × 2054 px?",
+                "¿Fondo blanco puro #FFFFFF, llenando ~90% del cuadro y 0% sombras (o entorno/plano si ese es el modo principal) en 2054 × 2054 px?",
             ],
             out_fname=f"{clean_base_name}.png",
         )
@@ -1249,7 +1296,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
             profile.get("diam_cm") or 0,
         )
         return {
-            "mode": "vista_34_izq_2054",
+            "mode": "vista_34_der_2054",
             "model": NANO_BANANA_3_MODEL,
             "items": [item],
             "master_ais": item["google_ai_studio"],
@@ -1259,9 +1306,9 @@ class AIPromptServiceV9(AIPromptServiceV8):
             "warnings": warnings,
         }
 
-    def build_34_derecha_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
-        """Alias retrocompatible redirigido a toma maestra 3/4 Izquierda."""
-        return self.build_34_izquierda_2054_prompts(*args, **kwargs)
+    def build_34_izquierda_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Alias retrocompatible redirigido a toma maestra 3/4 Derecha."""
+        return self.build_34_derecha_2054_prompts(*args, **kwargs)
 
 
 ai_prompt_service_v9 = AIPromptServiceV9()

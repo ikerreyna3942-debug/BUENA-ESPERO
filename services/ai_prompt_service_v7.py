@@ -25,7 +25,12 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image, ImageDraw, ImageOps, ImageStat
+
+try:
+    import numpy as _np
+except ImportError:
+    _np = None
 
 try:
     import pillow_heif
@@ -231,7 +236,7 @@ class AIPromptServiceV7:
         medidas_texto: str = "",
         main_prompt_context: str = "",
     ) -> str:
-        """Resume las directivas del modo y prompt principal activo para la toma 3/4 Izquierda."""
+        """Resume las directivas del modo y prompt principal activo para la toma 3/4 Derecha."""
         mode_key = (active_mode or "").strip().lower()
         mat_key = (material_mode or "").strip().lower()
         room_txt = (lugar_casa or "").strip()
@@ -254,7 +259,7 @@ class AIPromptServiceV7:
         elif mode_key == "entorno":
             parts.append(
                 f"Active main mode = Client home interior ({room_txt or 'modern residential interior'}), keeping 1:1 real-world scale "
-                "and contrasting room tones while orienting the hero furniture 3/4 facing LEFT."
+                "and contrasting room tones while orienting the hero furniture 3/4 facing RIGHT."
             )
         elif mode_key == "plano":
             parts.append(
@@ -272,7 +277,7 @@ class AIPromptServiceV7:
             )
         elif mode_key == "vista_suelta":
             parts.append(
-                "Active main mode = Single catalog view on pure white #FFFFFF (0% shadows), camera overridden to 3/4 facing LEFT."
+                "Active main mode = Single catalog view on pure white #FFFFFF (0% shadows), camera overridden to 3/4 facing RIGHT."
             )
         elif mode_key == "vistas_tela":
             parts.append(
@@ -287,8 +292,8 @@ class AIPromptServiceV7:
         if ctx:
             cleaned = re.sub(r"\[GEMINI NANO BANANA 3[^\]]*\]\s*SETTINGS:[^\n]*", "", ctx, flags=re.IGNORECASE)
             cleaned = re.sub(
-                r"\b(FACING TOWARD THE RIGHT|facing right|right-facing|3/4 Derecha|vista_3_4_derecha)\b",
-                "FACING TOWARD THE LEFT",
+                r"\b(FACING TOWARD THE LEFT|facing left|left-facing|3/4 Izquierda|vista_3_4_izquierda)\b",
+                "FACING TOWARD THE RIGHT",
                 cleaned,
                 flags=re.IGNORECASE,
             )
@@ -297,7 +302,7 @@ class AIPromptServiceV7:
                 cleaned = cleaned[:477].rstrip() + "..."
             if cleaned:
                 parts.append(
-                    f"Preserve base main prompt directives (camera strictly overridden to 3/4 FACING LEFT): {cleaned}"
+                    f"Preserve base main prompt directives (camera strictly overridden to 3/4 FACING RIGHT): {cleaned}"
                 )
 
         return " ".join(parts).strip()
@@ -3195,10 +3200,10 @@ class AIPromptServiceV7:
             fabric_file=slots["fabric_file"],
         )
 
-        angle_left_ais = (
-            "Strict commercial 3/4 perspective at a 45-degree angle with the furniture FACING TOWARD THE LEFT "
-            "(front facade oriented toward the LEFT side of the frame, right side panel/armrest receding cleanly in 3D depth), "
-            "camera slightly elevated 12°–15° at studio eye-line."
+        angle_right_ais = (
+            "Strict commercial 3/4 perspective at a 45-degree angle with the furniture FACING TOWARD THE RIGHT "
+            "(front facade oriented toward the RIGHT side of the frame, left side panel/armrest receding cleanly in 3D depth), "
+            "camera strictly level (0° roll/tilt) at studio eye-line."
         )
         mode_key = (active_mode or "").strip().lower()
         main_clause = self._format_active_mode_34_clause(
@@ -3208,8 +3213,8 @@ class AIPromptServiceV7:
             medidas_texto=medidas_texto,
             main_prompt_context=main_prompt_context,
         )
-        main_ais = f"\n- MAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING LEFT): {main_clause}" if main_clause else ""
-        main_dal = f" Main prompt directives to preserve (camera overridden to 3/4 facing LEFT): {main_clause}" if main_clause else ""
+        main_ais = f"\n- MAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING RIGHT): {main_clause}" if main_clause else ""
+        main_dal = f" Main prompt directives to preserve (camera overridden to 3/4 facing RIGHT): {main_clause}" if main_clause else ""
         notes_ais = f"\n- MANDATORY USER NOTES: {user_notes_clean}" if user_notes_clean else ""
         notes_dal = f" Mandatory user directives: {user_notes_clean}." if user_notes_clean else ""
         mirror_ais = f"\n- {profile['mirror_optics']}" if profile["mirror_optics"] else ""
@@ -3244,19 +3249,19 @@ class AIPromptServiceV7:
             bg_dal = "Pure seamless solid digital white (#FFFFFF, RGB 255,255,255) with ABSOLUTELY ZERO SHADOWS — 0% ground shadow, 0% leg contact shadow, 0% drop shadow, and 0% floor reflection."
 
         prompt_ais = (
-            "[COMMERCIAL MASTER CUTOUT · 3/4 FACING LEFT · PURE WHITE #FFFFFF · ZERO SHADOWS · 2054x2054 PX]\n"
+            "[COMMERCIAL MASTER CUTOUT · 3/4 FACING RIGHT · PURE WHITE #FFFFFF · ZERO SHADOWS · 2054x2054 PX]\n"
             f'TASK: Generate ONE standalone ultra-sharp commercial catalog photograph of \'{furn_item}\' (\'{clean_base_name}\') taken from Image 1 ("{primary_furn_file}") '
-            "in a 3/4 perspective facing toward the LEFT, formatted at exact 1:1 square 2054x2054 px proportions while contemplating the active main prompt.\n\n"
+            "in a 3/4 perspective facing toward the RIGHT, formatted at exact 1:1 square 2054x2054 px proportions while contemplating the active main prompt.\n\n"
             f"{slots['header_block']}\n\n"
             "CAMERA, ORIENTATION & 2054x2054 SQUARE CANVAS:\n"
-            f"- 3/4 LEFT-FACING ANGLE: {angle_left_ais}\n"
-            "- EXACT RESOLUTION & FRAMING: Square 1:1 canvas (2054 x 2054 pixels). Center the single furniture piece occupying ~74% of the frame with clean balanced ~13% pure white margins on all 4 sides. Zero cropping, no collage.\n\n"
+            f"- 3/4 RIGHT-FACING ANGLE: {angle_right_ais}\n"
+            "- EXACT RESOLUTION & FRAMING: Square 1:1 canvas (2054 x 2054 pixels). Center the single furniture piece occupying ~90% of the frame with clean balanced ~5% pure white margins on all 4 sides. Zero cropping, no collage.\n\n"
             f"{bg_section_ais}\n"
             "MATERIAL, CASCO FABRIC TEXTURE & GEOMETRY LOCK:\n"
             f"{mat_ais}\n"
             f"- GEOMETRY RULE: {profile['geometry_rule']}{dim_ais}{mirror_ais}{main_ais}{notes_ais}\n"
             "- OPTICS: 100MP medium-format camera, 80mm prime lens at f/11, even shadowless 5400K wrap-around softbox lighting, tack-sharp micro-texture edge-to-edge.\n\n"
-            "Exclude: ground shadow, contact shadow, drop shadow, cast shadow, under-furniture shadow, floor reflection, grey floor, studio backdrop gradient, facing right, right-facing, frontal 0-degree flat angle, collage, text, watermark, CGI plastic sheen"
+            "Exclude: ground shadow, contact shadow, drop shadow, cast shadow, under-furniture shadow, floor reflection, grey floor, studio backdrop gradient, facing left, left-facing, frontal 0-degree flat angle, tilted horizon, collage, text, watermark, CGI plastic sheen"
             f"{fab_neg_34}{profile['neg_add']}."
             f"{name_note}"
         )
@@ -3264,34 +3269,34 @@ class AIPromptServiceV7:
         prompt_dal = (
             f'Standalone 2054x2054 px (1:1 square) commercial catalog photograph of a single {furn_item} (\'{clean_base_name}\') taken from Image 1 ("{primary_furn_file}").\n'
             f"{slots['dal_photo_map']}\n"
-            f"Camera & Orientation: {angle_left_ais} Centered in a 1:1 square 2054x2054 frame with balanced margins.\n"
+            f"Camera & Orientation: {angle_right_ais} Centered in a 1:1 square 2054x2054 frame filling ~90% with balanced ~5% margins.\n"
             f"Background & Studio Rule: {bg_dal}\n"
             f"Materials & Casco Texture: {mat_dal}\n"
             f"Structure & Proportions: {profile['geometry_rule']} {profile['dimensions_rule']}{main_dal}{notes_dal}\n"
-            f"Avoid: any shadows, contact shadow, floor line, reflections, facing right, right-facing, collage, text, watermarks, CGI plastic look{fab_neg_34}{profile['neg_add']}."
+            f"Avoid: any shadows, contact shadow, floor line, reflections, facing left, left-facing, tilted horizon, collage, text, watermarks, CGI plastic look{fab_neg_34}{profile['neg_add']}."
             f"{name_note}"
         )
 
         prompt_mj = (
-            f"Commercial luxury product photography of {furn_item}, 3/4 perspective at 45 degrees facing toward the left, "
-            f"{geom_struct}, {mat_dal}, centered 1:1 square 2054x2054 composition, isolated on pure solid white background #FFFFFF, "
+            f"Commercial luxury product photography of {furn_item}, 3/4 perspective at 45 degrees facing toward the right, "
+            f"{geom_struct}, {mat_dal}, centered 1:1 square 2054x2054 composition filling ~90%, isolated on pure solid white background #FFFFFF, "
             "strictly zero shadows, zero contact shadow, zero reflection, 80mm lens f/11 even 5400K wrap-around lighting "
-            "--ar 1:1 --v 6.1 --style raw --no facing right, shadow, ground shadow, drop shadow, contact shadow, reflection, floor, room, collage, text, watermark"
+            "--ar 1:1 --v 6.1 --style raw --no facing left, shadow, ground shadow, drop shadow, contact shadow, reflection, floor, room, collage, text, watermark"
         )
 
         item = {
-            "id": "vista_3_4_izquierda_2054",
-            "label": "3/4 Izquierda · Blanco Sin Sombra · 2054×2054",
-            "short_name": "3/4 Izq · 2054×2054",
-            "icon": "↙️",
+            "id": "vista_3_4_derecha_2054",
+            "label": "3/4 Derecha · Blanco Sin Sombra · 2054×2054",
+            "short_name": "3/4 Der · 2054×2054",
+            "icon": "↘️",
             "google_ai_studio": prompt_ais,
             "chatgpt_dalle3": prompt_dal,
             "midjourney_v6": prompt_mj,
             "output_filename": out_fname,
             "checklist": [
-                "¿Está en posición 3/4 mirando hacia la izquierda (nunca a la derecha)?",
+                "¿Está en posición 3/4 mirando hacia la derecha (nunca a la izquierda) y nivelado?",
                 "¿Contempló el modo y prompt principal activo (materiales, medidas y notas)?",
-                "¿Fondo blanco puro (#FFFFFF) y 0% sombras (o entorno/plano si ese es el modo activo)?",
+                "¿Fondo blanco puro (#FFFFFF), ~90% relleno y 0% sombras (o entorno/plano si ese es el modo activo)?",
                 "¿La imagen final mide exactamente 2054 × 2054 px?",
             ],
             "needs_anchor": False,
@@ -3316,7 +3321,7 @@ class AIPromptServiceV7:
         )
 
         return {
-            "mode": "vista_34_izq_2054",
+            "mode": "vista_34_der_2054",
             "items": [item],
             "master_ais": prompt_ais,
             "master_dal": prompt_dal,
@@ -3326,7 +3331,7 @@ class AIPromptServiceV7:
         }
 
     def build_34_derecha_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
-        """Alias retrocompatible redirigido a toma maestra 3/4 Izquierda."""
+        """Toma maestra 3/4 Derecha · 2054x2054 px."""
         return self.build_34_izquierda_2054_prompts(*args, **kwargs)
 
     @staticmethod
@@ -3334,80 +3339,217 @@ class AIPromptServiceV7:
         raw_bytes: bytes,
         target_px: int = 2054,
         pure_white_border: bool = True,
+        auto_frame: Optional[bool] = None,
+        fill: float = 0.90,
     ) -> Dict[str, Any]:
         """
-        Normaliza cualquier imagen a un lienzo cuadrado exacto de 2054×2054 px.
-        Cuando pure_white_border=True, limpia el fondo exterior a blanco puro (#FFFFFF, RGB 255,255,255).
+        Formateador único v2: normaliza cualquier imagen (8-bit, RGBA/P, I;16/I/F) a lienzo cuadrado
+        exacto de 2054×2054 px.
+        - Cuando pure_white_border=True: limpia el fondo exterior conectado al borde (min>=245 y
+          croma<=8) a #FFFFFF puro en velocidad C (numpy + ImageDraw.floodfill) sin erosionar
+          muebles blancos.
+        - Cuando auto_frame=True (por defecto igual a pure_white_border): recorta margen blanco
+          sobrante con salvaguarda (2%..99% del lienzo) y escala en UN solo LANCZOS desde la
+          resolución nativa para que el lado mayor ocupe `fill` (~90%) centrado sobre #FFFFFF.
         """
+        do_auto_frame = bool(pure_white_border) if auto_frame is None else (bool(auto_frame) and bool(pure_white_border))
+        eff_fill = max(0.50, min(0.96, float(fill)))
+
         with Image.open(io.BytesIO(raw_bytes)) as src:
             img = ImageOps.exif_transpose(src)
-            if img.mode in ("RGBA", "LA", "P"):
-                if img.mode == "P":
-                    img = img.convert("RGBA")
-                bg = Image.new("RGB", img.size, (255, 255, 255))
-                alpha = img.split()[-1] if "A" in img.getbands() else None
-                bg.paste(img.convert("RGB"), mask=alpha)
+            mode = img.mode
+            if mode in ("RGBA", "LA") or (mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.getchannel("A"))
                 img = bg
-            elif img.mode != "RGB":
+            elif mode.startswith("I;16") or mode == "I":
+                im_i = img.convert("I") if mode != "I" else img
+                ext = im_i.getextrema()
+                hi = ext[1] if isinstance(ext, tuple) and len(ext) == 2 else 65535
+                if mode.startswith("I;16") or hi > 255:
+                    scale = (1.0 / 256.0) if hi <= 65535 else (255.0 / float(max(1, hi)))
+                    img = im_i.point(lambda v, s=scale: v * s, "L").convert("RGB")
+                else:
+                    img = im_i.convert("L").convert("RGB")
+            elif mode == "F":
+                ext = img.getextrema()
+                hi = ext[1] if isinstance(ext, tuple) and len(ext) == 2 else 1.0
+                scale = 255.0 if hi <= 1.05 else (255.0 / float(max(1e-6, hi)))
+                img = img.point(lambda v, s=scale: v * s, "L").convert("RGB")
+            elif mode != "RGB":
                 img = img.convert("RGB")
             else:
                 img = img.copy()
 
-        w0, h0 = img.size
-        if w0 != h0:
-            if pure_white_border:
-                side = max(w0, h0)
-                sq = Image.new("RGB", (side, side), (255, 255, 255))
-                sq.paste(img, ((side - w0) // 2, (side - h0) // 2))
-                img = sq
-            else:
-                img = ImageOps.fit(img, (target_px, target_px), method=Image.Resampling.LANCZOS)
+        def _clean_exterior_white(im_rgb: Image.Image) -> Tuple[Image.Image, Any]:
+            W0, H0 = im_rgb.size
+            if _np is not None:
+                arr = _np.array(im_rgb, dtype=_np.uint8, copy=True)
+                r_ch, g_ch, b_ch = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+                mn = _np.minimum(_np.minimum(r_ch, g_ch), b_ch)
+                mx = _np.maximum(_np.maximum(r_ch, g_ch), b_ch)
+                nw = (mn >= 245) & ((mx - mn) <= 8)
+                ext = (
+                    _np.logical_and.accumulate(nw, axis=0)
+                    | _np.logical_and.accumulate(nw[::-1], axis=0)[::-1]
+                    | _np.logical_and.accumulate(nw, axis=1)
+                    | _np.logical_and.accumulate(nw[:, ::-1], axis=1)[:, ::-1]
+                )
 
-        if img.size != (target_px, target_px):
-            img = img.resize((target_px, target_px), Image.Resampling.LANCZOS)
+                def _has_unreached_adj(e_m: Any, n_m: Any) -> bool:
+                    rem = n_m & ~e_m
+                    if not rem.any():
+                        return False
+                    if H0 > 1 and ((rem[1:] & e_m[:-1]).any() or (rem[:-1] & e_m[1:]).any()):
+                        return True
+                    if W0 > 1 and ((rem[:, 1:] & e_m[:, :-1]).any() or (rem[:, :-1] & e_m[:, 1:]).any()):
+                        return True
+                    return False
 
-        if pure_white_border:
-            px = img.load()
-            W, H = img.size
-            visited = bytearray(W * H)
+                def _spread_rows(e_m: Any, n_m: Any) -> Any:
+                    h_s, w_s = n_m.shape
+                    walls = _np.ones((h_s, w_s + 1), dtype=_np.uint8)
+                    walls[:, :w_s] = ~n_m
+                    seg = _np.cumsum(walls.ravel(), dtype=_np.int32).reshape(h_s, w_s + 1)[:, :w_s]
+                    hit = _np.zeros(int(seg[-1, -1]) + 1, dtype=bool)
+                    hit[seg[e_m]] = True
+                    return n_m & hit[seg]
+
+                if _has_unreached_adj(ext, nw):
+                    nw_t = _np.ascontiguousarray(nw.T)
+                    for _ in range(6):
+                        prev_cnt = int(ext.sum())
+                        ext = _spread_rows(ext, nw)
+                        ext = _spread_rows(_np.ascontiguousarray(ext.T), nw_t).T
+                        if int(ext.sum()) == prev_cnt or not _has_unreached_adj(ext, nw):
+                            break
+
+                arr[ext] = 255
+                return Image.fromarray(arr, mode="RGB"), arr
+
+            px = im_rgb.load()
+            visited = bytearray(W0 * H0)
             q: deque[Tuple[int, int]] = deque()
 
             def _is_near_white(r: int, g: int, b: int) -> bool:
                 return min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 8
 
-            for x in range(W):
-                for y in (0, H - 1):
-                    idx = y * W + x
+            for x in range(W0):
+                for y in (0, H0 - 1):
+                    idx = y * W0 + x
                     if not visited[idx] and _is_near_white(*px[x, y]):
                         visited[idx] = 1
                         q.append((x, y))
-            for y in range(H):
-                for x in (0, W - 1):
-                    idx = y * W + x
+            for y in range(H0):
+                for x in (0, W0 - 1):
+                    idx = y * W0 + x
                     if not visited[idx] and _is_near_white(*px[x, y]):
                         visited[idx] = 1
                         q.append((x, y))
-
             while q:
                 cx, cy = q.popleft()
                 px[cx, cy] = (255, 255, 255)
                 for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-                    if 0 <= nx < W and 0 <= ny < H:
-                        nidx = ny * W + nx
+                    if 0 <= nx < W0 and 0 <= ny < H0:
+                        nidx = ny * W0 + nx
                         if not visited[nidx] and _is_near_white(*px[nx, ny]):
                             visited[nidx] = 1
                             q.append((nx, ny))
+            return im_rgb, None
+
+        cleaned_arr = None
+        if pure_white_border:
+            img, cleaned_arr = _clean_exterior_white(img)
+
+        reframed = False
+        fill_ratio = 0.0
+        possible_shadow_ratio = 0.0
+
+        if do_auto_frame:
+            W0, H0 = img.size
+            x0 = y0 = 0
+            x1 = W0 - 1
+            y1 = H0 - 1
+            has_bbox = False
+            if _np is not None and cleaned_arr is not None:
+                fg = _np.any(cleaned_arr < 255, axis=2)
+                row_thr = max(1, int(round(W0 * 0.002)))
+                col_thr = max(1, int(round(H0 * 0.002)))
+                ys = _np.flatnonzero(fg.sum(axis=1) >= row_thr)
+                xs = _np.flatnonzero(fg.sum(axis=0) >= col_thr)
+                if ys.size > 0 and xs.size > 0:
+                    y0, y1 = int(ys[0]), int(ys[-1])
+                    x0, x1 = int(xs[0]), int(xs[-1])
+                    has_bbox = True
+            else:
+                # Fallback sin numpy usando getbbox sobre imagen invertida
+                inv = ImageOps.invert(img)
+                bb = inv.getbbox()
+                if bb is not None:
+                    x0, y0, x1_ex, y1_ex = bb
+                    x1, y1 = max(x0, x1_ex - 1), max(y0, y1_ex - 1)
+                    has_bbox = True
+
+            if has_bbox:
+                bw = x1 - x0 + 1
+                bh = y1 - y0 + 1
+                area_ratio = float(bw * bh) / float(max(1, W0 * H0))
+                if 0.02 <= area_ratio <= 0.99:
+                    # Medición no invasiva de posible sombra gris neutra en la franja inferior del objeto
+                    if _np is not None and cleaned_arr is not None:
+                        band_h = max(1, int(round(bh * 0.06)))
+                        sub = cleaned_arr[max(y0, y1 - band_h + 1) : y1 + 1, x0 : x1 + 1]
+                        sub_mn = sub.min(axis=2)
+                        sub_mx = sub.max(axis=2)
+                        gray_sh = (sub_mn >= 200) & (sub_mx <= 244) & ((sub_mx - sub_mn) <= 10)
+                        possible_shadow_ratio = round(float(gray_sh.mean()), 4)
+
+                    crop_im = img.crop((x0, y0, x1 + 1, y1 + 1))
+                    target_span = max(1, int(round(eff_fill * target_px)))
+                    if bw >= bh:
+                        new_w = target_span
+                        new_h = max(1, int(round(bh * (target_span / float(bw)))))
+                    else:
+                        new_h = target_span
+                        new_w = max(1, int(round(bw * (target_span / float(bh)))))
+                    resized = crop_im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                    canvas = Image.new("RGB", (target_px, target_px), (255, 255, 255))
+                    ox = (target_px - new_w) // 2
+                    oy = (target_px - new_h) // 2
+                    canvas.paste(resized, (ox, oy))
+                    img = canvas
+                    reframed = True
+                    fill_ratio = round(max(new_w, new_h) / float(target_px), 4)
+
+        if not reframed:
+            w0, h0 = img.size
+            if w0 != h0:
+                if pure_white_border:
+                    side = max(w0, h0)
+                    sq = Image.new("RGB", (side, side), (255, 255, 255))
+                    sq.paste(img, ((side - w0) // 2, (side - h0) // 2))
+                    img = sq
+                else:
+                    img = ImageOps.fit(img, (target_px, target_px), method=Image.Resampling.LANCZOS)
+            if img.size != (target_px, target_px):
+                img = img.resize((target_px, target_px), Image.Resampling.LANCZOS)
+            if pure_white_border and (w0 != target_px or h0 != target_px):
+                img, _ = _clean_exterior_white(img)
 
         png_buf = io.BytesIO()
-        img.save(png_buf, format="PNG", optimize=True)
+        img.save(png_buf, format="PNG", compress_level=1)
         jpg_buf = io.BytesIO()
-        img.save(jpg_buf, format="JPEG", quality=96, subsampling=0, optimize=True)
+        img.save(jpg_buf, format="JPEG", quality=96, subsampling=0)
 
         return {
             "png": png_buf.getvalue(),
             "jpg": jpg_buf.getvalue(),
             "width": img.size[0],
             "height": img.size[1],
+            "reframed": reframed,
+            "fill_ratio": fill_ratio,
+            "possible_shadow_ratio": possible_shadow_ratio,
         }
 
     def generate_catalog_photo(

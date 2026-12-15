@@ -3093,10 +3093,10 @@ class AIPromptServiceV8(AIPromptServiceV7):
             directives=directives,
         )
 
-        angle_left_ais = (
-            "Strict commercial 3/4 perspective at a 45-degree angle with the furniture FACING TOWARD THE LEFT "
-            "(front facade oriented toward the LEFT side of the frame, right side panel/armrest receding cleanly in 3D depth), "
-            "camera slightly elevated 12°–15° at studio eye-line."
+        angle_right_ais = (
+            "Strict commercial 3/4 perspective at a 45-degree angle with the furniture FACING TOWARD THE RIGHT "
+            "(front facade oriented toward the RIGHT side of the frame, left side panel/armrest receding cleanly in 3D depth), "
+            "camera strictly level (0° roll/tilt) at studio eye-line."
         )
         main_clause = self._format_active_mode_34_clause(
             active_mode=mode_key,
@@ -3105,8 +3105,8 @@ class AIPromptServiceV8(AIPromptServiceV7):
             medidas_texto=medidas_texto,
             main_prompt_context=main_prompt_context,
         )
-        main_ais = f"\n- MAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING LEFT): {main_clause}" if main_clause else ""
-        main_dal = f" Main prompt directives to preserve (camera overridden to 3/4 facing LEFT): {main_clause}" if main_clause else ""
+        main_ais = f"\n- MAIN PROMPT CONTEXT (ALWAYS CONTEMPLATE — OVERRIDE CAMERA ONLY TO 3/4 FACING RIGHT): {main_clause}" if main_clause else ""
+        main_dal = f" Main prompt directives to preserve (camera overridden to 3/4 facing RIGHT): {main_clause}" if main_clause else ""
         notes_ais = _format_v8_user_notes_block(
             directives,
             has_fabric=has_fabric,
@@ -3153,19 +3153,19 @@ class AIPromptServiceV8(AIPromptServiceV7):
             bg_dal = "Pure seamless solid digital white (#FFFFFF, RGB 255,255,255) with ABSOLUTELY ZERO SHADOWS — 0% ground shadow, 0% leg contact shadow, 0% drop shadow, 0% floor reflection, and NEVER keep tiled fabric background."
 
         prompt_ais = (
-            "[V8 COMMERCIAL MASTER CUTOUT · 3/4 FACING LEFT · PURE WHITE #FFFFFF · ZERO SHADOWS · 2054x2054 PX]\n"
+            "[V8 COMMERCIAL MASTER CUTOUT · 3/4 FACING RIGHT · PURE WHITE #FFFFFF · ZERO SHADOWS · 2054x2054 PX]\n"
             f"TASK: Generate ONE standalone ultra-sharp commercial catalog photograph of '{furn_item}' ('{clean_base_name}') taken from Image 1 (\"{primary_furn_file}\") "
-            "in a 3/4 perspective facing toward the LEFT, formatted at exact 1:1 square 2054 x 2054 px proportions while contemplating the active main prompt (NEVER keep tiled fabric background in output).\n\n"
+            "in a 3/4 perspective facing toward the RIGHT, formatted at exact 1:1 square 2054 x 2054 px proportions while contemplating the active main prompt (NEVER keep tiled fabric background in output).\n\n"
             f"{slots['header_block']}\n\n"
             "CAMERA, ORIENTATION & 2054x2054 SQUARE CANVAS:\n"
-            f"- 3/4 LEFT-FACING ANGLE: {angle_left_ais}\n"
-            "- EXACT RESOLUTION & COMMERCIAL RE-FRAMING: Square 1:1 canvas (2054 x 2054 pixels). Center the single furniture piece occupying ~74% of the frame with clean balanced ~13% pure white margins on all 4 sides. Zero cropping, no collage.\n\n"
+            f"- 3/4 RIGHT-FACING ANGLE: {angle_right_ais}\n"
+            "- EXACT RESOLUTION & COMMERCIAL RE-FRAMING: Square 1:1 canvas (2054 x 2054 pixels). Center the single furniture piece occupying ~90% of the frame with clean balanced ~5% pure white margins on all 4 sides. Zero cropping, no collage.\n\n"
             f"{bg_section_ais}\n"
             f"V8 MATERIAL, {hdr_cal_34}MULTI-TONE CASCO TEXTURE & GEOMETRY LOCK:\n"
             f"{mat_ais}\n"
             f"- GEOMETRY RULE: {profile['geometry_rule']}{dim_ais}{mirror_ais}{main_ais}{notes_ais}\n"
             "- OPTICS: 100MP medium-format camera, 80mm prime lens at f/11, even shadowless 5400K wrap-around softbox lighting, tack-sharp micro-texture edge-to-edge.\n\n"
-            "Exclude: ground shadow, contact shadow, drop shadow, cast shadow, under-furniture shadow, floor reflection, grey floor, studio backdrop gradient, facing right, right-facing, frontal 0-degree flat angle, collage, text, watermark, CGI plastic sheen"
+            "Exclude: ground shadow, contact shadow, drop shadow, cast shadow, under-furniture shadow, floor reflection, grey floor, studio backdrop gradient, facing left, left-facing, frontal 0-degree flat angle, tilted horizon, collage, text, watermark, CGI plastic sheen"
             f"{fab_neg_34}{profile['neg_add']}."
             f"{name_note}"
         )
@@ -3173,34 +3173,34 @@ class AIPromptServiceV8(AIPromptServiceV7):
         prompt_dal = (
             f"Standalone 2054 x 2054 px (1:1 square) commercial catalog photograph of a single {furn_item} ('{clean_base_name}') taken from Image 1 (\"{primary_furn_file}\").\n"
             f"{slots['dal_photo_map']}\n"
-            f"Camera & Orientation: {angle_left_ais} Re-framed at ~74% in a 1:1 square 2054 x 2054 frame with balanced margins.\n"
+            f"Camera & Orientation: {angle_right_ais} Re-framed at ~90% in a 1:1 square 2054 x 2054 frame with balanced ~5% margins.\n"
             f"Background & Studio Rule: {bg_dal}\n"
             f"Materials & Casco Texture: {mat_dal}\n"
             f"Structure & Proportions: {profile['geometry_rule']} {profile['dimensions_rule']}{main_dal}{notes_dal}\n"
-            f"Avoid: any shadows, contact shadow, floor line, reflections, facing right, right-facing, collage, text, watermarks, CGI plastic look{fab_neg_34}{profile['neg_add']}."
+            f"Avoid: any shadows, contact shadow, floor line, reflections, facing left, left-facing, tilted horizon, collage, text, watermarks, CGI plastic look{fab_neg_34}{profile['neg_add']}."
             f"{name_note}"
         )
 
         prompt_mj = (
-            f"Commercial luxury product photography of {furn_item}, 3/4 perspective at 45 degrees facing toward the left, "
-            f"{geom_struct}, {mat_dal}, centered 1:1 square 2054x2054 composition, isolated on pure solid white background #FFFFFF RGB 255 255 255, "
+            f"Commercial luxury product photography of {furn_item}, 3/4 perspective at 45 degrees facing toward the right, "
+            f"{geom_struct}, {mat_dal}, centered 1:1 square 2054x2054 composition filling ~90%, isolated on pure solid white background #FFFFFF RGB 255 255 255, "
             "strictly 0% shadows, zero contact shadow, zero reflection, 80mm lens f/11 even 5400K wrap-around lighting "
-            "--ar 1:1 --v 6.1 --style raw --no facing right, shadow, ground shadow, drop shadow, contact shadow, reflection, floor, room, tiled background, collage, text, watermark"
+            "--ar 1:1 --v 6.1 --style raw --no facing left, shadow, ground shadow, drop shadow, contact shadow, reflection, floor, room, tiled background, collage, text, watermark"
         )
 
         item = {
-            "id": "vista_3_4_izquierda_2054",
-            "label": "3/4 Izquierda · Blanco Sin Sombra · 2054×2054",
-            "short_name": "3/4 Izq · 2054×2054",
-            "icon": "↙️",
+            "id": "vista_3_4_derecha_2054",
+            "label": "3/4 Derecha · Blanco Sin Sombra · 2054×2054",
+            "short_name": "3/4 Der · 2054×2054",
+            "icon": "↘️",
             "google_ai_studio": prompt_ais,
             "chatgpt_dalle3": prompt_dal,
             "midjourney_v6": prompt_mj,
             "output_filename": out_fname,
             "checklist": [
-                "¿Está en posición 3/4 mirando hacia la izquierda (nunca a la derecha)?",
+                "¿Está en posición 3/4 mirando hacia la derecha (nunca a la izquierda) y nivelado?",
                 "¿Contempló el modo y prompt principal activo (materiales, medidas y notas)?",
-                "¿Fondo blanco puro (#FFFFFF, RGB 255,255,255) y 0% sombras (sin rastro del mosaico guía)?",
+                "¿Fondo blanco puro (#FFFFFF, RGB 255,255,255), ~90% relleno y 0% sombras (sin rastro del mosaico guía)?",
                 f"¿La tela V8 ({cal_lbls['cal_tag_short']}, multitono a {cal_lbls['scale_short']}) cubrió el 100% del casco y cojines protegiendo patas?",
                 "¿La imagen final mide exactamente 2054 × 2054 px?",
             ],
@@ -3226,7 +3226,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
         )
 
         return {
-            "mode": "vista_34_izq_2054",
+            "mode": "vista_34_der_2054",
             "items": [item],
             "master_ais": prompt_ais,
             "master_dal": prompt_dal,
@@ -3236,7 +3236,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
         }
 
     def build_34_derecha_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
-        """Alias retrocompatible redirigido a toma maestra 3/4 Izquierda."""
+        """Toma maestra 3/4 Derecha · 2054x2054 px."""
         return self.build_34_izquierda_2054_prompts(*args, **kwargs)
 
     # ------------------------------------------------------------------
@@ -3247,24 +3247,16 @@ class AIPromptServiceV8(AIPromptServiceV7):
         raw_bytes: bytes,
         target_px: int = 2054,
         pure_white_border: bool = True,
+        auto_frame: Optional[bool] = None,
+        fill: float = 0.90,
     ) -> Dict[str, Any]:
-        """
-        Normaliza imágenes de alta profundidad (I;16/I;16B/I;16L/I;16N/I/F) a RGB 8-bit sin pérdida
-        antes de delegar a AIPromptServiceV7.format_image_2054_white (0 líneas tocadas en V7).
-        """
-        with Image.open(io.BytesIO(raw_bytes)) as src:
-            if src.mode.startswith("I;16") or src.mode in ("I", "F"):
-                img = ImageOps.exif_transpose(src)
-                rgb = _to_rgb_white_safe(img)
-                buf = io.BytesIO()
-                rgb.save(buf, format="PNG", compress_level=1)
-                norm_bytes = buf.getvalue()
-            else:
-                norm_bytes = raw_bytes
+        """Delega al formateador único v2 (16-bit safe, limpieza C #FFFFFF y auto-encuadre al ~90%)."""
         return AIPromptServiceV7.format_image_2054_white(
-            norm_bytes,
+            raw_bytes,
             target_px=target_px,
             pure_white_border=pure_white_border,
+            auto_frame=auto_frame,
+            fill=fill,
         )
 
     @staticmethod

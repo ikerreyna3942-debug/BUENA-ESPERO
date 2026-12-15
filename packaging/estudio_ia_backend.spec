@@ -50,7 +50,9 @@ hiddenimports = [
     "streamlit.runtime.scriptrunner.magic_funcs",
     "PIL",
     "PIL.Image",
+    "PIL.ImageDraw",
     "PIL.ImageOps",
+    "numpy",
     "pillow_heif",
     "httplib2",
     "certifi",
@@ -76,12 +78,8 @@ hiddenimports = [
     "cachetools",
     "modules.odoo_catalog",
     "modules.alta_fotos_hub",
-    "modules.prompt_studio_unified",
     "modules.prompt_studio_v9",
     "modules.prompt_studio_video_360",
-    "modules.prompt_studio_v8",
-    "modules.prompt_studio_v7",
-    "modules.prompt_studio_v1_2",
     "modules.prompt_studio_v1",
     "modules.ui_helpers",
     "modules.sku_banner",
@@ -94,10 +92,7 @@ hiddenimports = [
     "services.turntable_v9",
     "services.ai_prompt_service_v8",
     "services.ai_prompt_service_v7",
-    "services.ai_prompt_service_v5",
-    "services.ai_prompt_service_v1_2",
     "services.ai_prompt_service_v1",
-    "services.unified_prompt_service",
 ]
 
 for pkg in ("modules", "services", "googleapiclient", "google.auth", "google.oauth2", "httplib2"):

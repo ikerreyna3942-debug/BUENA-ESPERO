@@ -1882,7 +1882,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             (k for k, v in V9_MODES.items() if v == st.session_state["v9_keep_mode"]),
             "catalogo",
         )
-        needs_sub = cur_mode_preview in ("vista_suelta", "material", "entorno")
+        needs_sub = cur_mode_preview in ("vista_suelta", "material", "entorno", "extraer")
 
         if needs_sub:
             h_mode, h_sub, h_sku = st.columns([0.95, 0.95, 3.1], vertical_alignment="center")
@@ -1902,6 +1902,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
         vista_id = "vista_3_4_derecha"
         material_mode = "fabric_only"
         lugar_casa = "Automático"
+        extraer_rotate_34 = False
 
         if h_sub is not None:
             with h_sub:
@@ -1922,6 +1923,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     if st.session_state.get("v9_keep_room") not in ROOM_PRESETS:
                         st.session_state["v9_keep_room"] = ROOM_PRESETS[0]
                     lugar_casa = st.selectbox("Espacio", ROOM_PRESETS, key="v9_keep_room", label_visibility="collapsed")
+                elif mode == "extraer":
+                    extraer_rotate_34 = st.checkbox(
+                        "↘️ Girar a 3/4 derecha",
+                        value=bool(st.session_state.get("v9_keep_extraer_34", False)),
+                        key="v9_keep_extraer_34",
+                    )
 
         with h_sku:
             sku = render_sku_autofill_bar("v9", inline_header=True)
@@ -2063,7 +2070,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 spinner_cal_txt = "+30% V9"
 
             # ESTRICTAMENTE LOS 3 ÚNICOS BOTONES DIRECTOS (GEMINI.md Regla 1):
-            # 1) 🚀 <Modo elegido> | 2) ↙️ 3/4 Izquierda | 3) 🗑️ Borrar
+            # 1) 🚀 <Modo elegido> | 2) ↘️ 3/4 Derecha | 3) 🗑️ Borrar
             b_go, b_34, b_clr = st.columns([1.15, 1.25, 0.95], gap="small")
             with b_go:
                 go = st.button(
@@ -2073,8 +2080,8 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     key=f"v9_btn_go_{ck}",
                 )
             with b_34:
-                btn_34_izq = st.button(
-                    "↙️ 3/4 Izquierda",
+                btn_34_der = st.button(
+                    "↘️ 3/4 Derecha",
                     use_container_width=True,
                     key=f"v9_btn_34_{ck}",
                 )
@@ -2122,14 +2129,14 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             )
             render_v9_photos_strip_76(thumbs, key_prefix=f"v9_{ck}")
 
-        # ------------------------------------------------------------------ BOTÓN 2: 3/4 IZQUIERDA · CONTEMPLANDO PROMPT PRINCIPAL · 2054x2054
-        if btn_34_izq:
+        # ------------------------------------------------------------------ BOTÓN 2: 3/4 DERECHA · CONTEMPLANDO PROMPT PRINCIPAL · 2054x2054
+        if btn_34_der:
             target_furn_bytes = m_bytes or ([batch_views_files[0][1]] if batch_views_files else [])
             target_furn_names = m_names or ([batch_views_files[0][0]] if batch_views_files else [])
             if not target_furn_bytes:
                 status_slot.error("⚠️ Elige o sube la foto del mueble.")
             else:
-                status_slot.info("⏳ Analizando y generando 3/4 Izquierda (Nano Banana 3)...")
+                status_slot.info("⏳ Analizando y generando 3/4 Derecha (Nano Banana 3)...")
                 try:
                     copied_furn_files = [
                         resolve_copied_photo_filename(fn, f"mueble_{i + 1}.png")
@@ -2162,7 +2169,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         primary_filename=first_photo_name,
                     )
                     pack_34 = ai_prompt_service_v9.build_v8_reference_pack(
-                        mode="vista_34_izq_2054",
+                        mode="vista_34_der_2054",
                         material_mode=material_mode,
                         furniture_name=name,
                         furniture_filenames=copied_furn_files,
@@ -2180,7 +2187,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     )
                     prev_main = st.session_state.get("v9_last_main_prompt") or {}
                     prev_main_txt = str(prev_main.get("prompt") or "") if isinstance(prev_main, dict) else ""
-                    res = ai_prompt_service_v9.build_34_izquierda_2054_prompts(
+                    res = ai_prompt_service_v9.build_34_derecha_2054_prompts(
                         furniture_name=name,
                         furniture_analysis=f_ana,
                         wood_analysis=w_ana,
@@ -2219,7 +2226,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         st.session_state["v9_last_sku"] = sku_code
                     st.session_state["v9_result"] = res
                     status_slot.empty()
-                    st.toast(f"✅ Prompt V9 3/4 Izquierda listo: {name}")
+                    st.toast(f"✅ Prompt V9 3/4 Derecha listo: {name}")
                 except Exception as e:  # noqa: BLE001
                     status_slot.error(f"❌ {e}")
 
@@ -2410,6 +2417,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         furniture_bytes_list=eff_m_bytes,
                         fabric_bytes=(fabric_bytes if mode == "vistas_tela" else eff_fabric_bytes),
                         precomputed_pack=pack_mode,
+                        rotate_to_34_right=bool(extraer_rotate_34),
                     )
                     ref_imgs = [
                         _prepare_v9_zip_ref_entry(p)

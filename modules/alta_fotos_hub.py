@@ -1,10 +1,11 @@
+import concurrent.futures
 import os
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import streamlit as st
 
 from modules.ui_helpers import render_loaded_photos_strip
-from services.ai_prompt_service_v7 import ai_prompt_service_v7
+from services.ai_prompt_service_v9 import ai_prompt_service_v9
 from services.sheets_service import BUZON_DRIVE_ID, RENDER_DRIVE_ID, sheets_service
 
 IMG_TYPES = ["png", "jpg", "jpeg", "webp", "bmp", "heic", "tiff", "jfif", "avif"]
@@ -41,14 +42,6 @@ def _format_file_size(size_bytes: int) -> str:
     if sz < 1024 * 1024:
         return f"{sz / 1024:.0f} KB"
     return f"{sz / (1024 * 1024):.1f} MB"
-
-
-def _invalidate_v7_caches_safe() -> None:
-    try:
-        from modules.prompt_studio_v7 import invalidate_v7_catalog_caches
-        invalidate_v7_catalog_caches()
-    except Exception:
-        pass
 
 
 def build_dest_folder_options(buzon_active: bool) -> Dict[str, Tuple[str, str]]:
@@ -110,10 +103,13 @@ def _sheet_tipo_to_prompt_kind(sheet_tipo: str) -> str:
 
 
 def _invalidate_all_studio_caches_safe() -> None:
-    _invalidate_v7_caches_safe()
     try:
-        from modules.prompt_studio_v8 import invalidate_v8_catalog_caches
-        invalidate_v8_catalog_caches()
+        from modules.prompt_studio_v9 import invalidate_v9_catalog_caches
+        invalidate_v9_catalog_caches()
+    except Exception:
+        pass
+    try:
+        st.session_state["v9_render_tick"] = int(st.session_state.get("v9_render_tick", 0)) + 1
     except Exception:
         pass
 
@@ -183,6 +179,32 @@ def _render_shared_staging_queue(staging_folder_id: str, staging_label: str) -> 
             with st.container(height=list_h, border=True):
                 import base64 as _b64
 
+                # Prefetch paralelo (solo thumbnailLink/bytes de Drive, sin tocar st.session_state en hilos)
+                _missing_thumbs = []
+                for idx_q, item in enumerate(staged_items[:8]):
+                    fid_p = item.get("id", "")
+                    if item.get("kind") == "image" and fid_p:
+                        if not (
+                            sheets_service._drive_file_bytes_cache.get(f"thumb:{fid_p}")
+                            or sheets_service._drive_file_bytes_cache.get(fid_p)
+                        ):
+                            _missing_thumbs.append((fid_p, str(item.get("thumbnailLink") or "")))
+                _prefetched_thumbs: Dict[str, bytes] = {}
+                if _missing_thumbs:
+                    def _fetch_one_thumb(pair: Tuple[str, str]) -> Tuple[str, Optional[bytes]]:
+                        f_id, t_link = pair
+                        try:
+                            return f_id, sheets_service.get_drive_thumbnail_bytes(
+                                f_id, t_link, allow_full_fallback=True
+                            )
+                        except Exception:
+                            return f_id, None
+
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(_missing_thumbs))) as pool:
+                        for f_id, t_bytes in pool.map(_fetch_one_thumb, _missing_thumbs):
+                            if t_bytes:
+                                _prefetched_thumbs[f_id] = t_bytes
+
                 for idx_q, item in enumerate(staged_items):
                     fid = item.get("id", "")
                     fname = item.get("name", "archivo")
@@ -197,13 +219,10 @@ def _render_shared_staging_queue(staging_folder_id: str, staging_label: str) -> 
                         data_uri = ""
                         try:
                             cached_b = (
-                                sheets_service._drive_file_bytes_cache.get(f"thumb:{fid}")
+                                _prefetched_thumbs.get(fid)
+                                or sheets_service._drive_file_bytes_cache.get(f"thumb:{fid}")
                                 or sheets_service._drive_file_bytes_cache.get(fid)
                             )
-                            if not cached_b and idx_q < 8:
-                                cached_b = sheets_service.get_drive_thumbnail_bytes(
-                                    fid, item.get("thumbnailLink", ""), allow_full_fallback=True
-                                )
                             if cached_b:
                                 tb = make_thumbnail_bytes(cached_b, max_dim=120) or cached_b
                                 data_uri = f"data:image/jpeg;base64,{_b64.b64encode(tb).decode('ascii')}"
@@ -474,7 +493,7 @@ def render_alta_fotos_hub() -> None:
                 p_bytes = p_raw
                 if auto_2054:
                     try:
-                        p_bytes = ai_prompt_service_v7.format_image_2054_white(p_raw, target_px=2054)["png"]
+                        p_bytes = ai_prompt_service_v9.format_image_2054_white(p_raw, target_px=2054)["png"]
                     except Exception:
                         p_bytes = p_raw
                 stage_photo_for_prompts(
@@ -499,7 +518,7 @@ def render_alta_fotos_hub() -> None:
                         try:
                             payload_bytes = raw_bytes
                             if auto_2054 and file_is_img:
-                                fmt = ai_prompt_service_v7.format_image_2054_white(raw_bytes, target_px=2054)
+                                fmt = ai_prompt_service_v9.format_image_2054_white(raw_bytes, target_px=2054)
                                 payload_bytes = fmt["png"]
                             if file_is_img:
                                 link = sheets_service.upload_image_bytes_to_drive(
@@ -543,7 +562,7 @@ def render_alta_fotos_hub() -> None:
                         try:
                             payload_bytes = raw_bytes
                             if auto_2054 and file_is_img:
-                                fmt = ai_prompt_service_v7.format_image_2054_white(raw_bytes, target_px=2054)
+                                fmt = ai_prompt_service_v9.format_image_2054_white(raw_bytes, target_px=2054)
                                 payload_bytes = fmt["png"]
                             link = sheets_service.upload_file_bytes_to_drive(
                                 payload_bytes, out_fname, staging_folder_id
