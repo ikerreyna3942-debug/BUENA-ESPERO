@@ -150,6 +150,30 @@ class TestDesktopPackagingAndPhotos(unittest.TestCase):
         self.assertIn("Estudio IA Prompts Odoo.exe", nsh)
         self.assertIn("estudio_ia_backend.exe", nsh)
 
+    def test_desktop_auto_updater_contract(self) -> None:
+        pkg = json.loads((REPO_ROOT / "desktop" / "package.json").read_text(encoding="utf-8"))
+        self.assertIn("electron-updater", pkg.get("dependencies", {}))
+        publish = pkg.get("build", {}).get("publish", [])
+        self.assertTrue(publish and publish[0].get("provider") == "generic")
+        self.assertIn("estudio-ia-windows-latest", publish[0].get("url", ""))
+        self.assertEqual(
+            pkg.get("build", {}).get("nsis", {}).get("artifactName"),
+            "Estudio-IA-Prompts-Odoo-Setup.${ext}",
+        )
+
+        main_js = (REPO_ROOT / "desktop" / "main.js").read_text(encoding="utf-8")
+        self.assertIn("require('electron-updater')", main_js)
+        self.assertIn("autoUpdater.autoDownload = true", main_js)
+        self.assertIn("autoUpdater.autoInstallOnAppQuit = true", main_js)
+        self.assertIn("PORTABLE_EXECUTABLE_DIR", main_js)
+        self.assertIn("stopBackend();", main_js)
+        self.assertIn("autoUpdater.quitAndInstall", main_js)
+
+        wf = (REPO_ROOT / ".github" / "workflows" / "build-desktop.yml").read_text(encoding="utf-8")
+        self.assertIn('npm version "1.4.${{ github.run_number }}"', wf)
+        self.assertIn("desktop/dist/latest.yml", wf)
+        self.assertIn("Estudio-IA-Prompts-Odoo-Setup.exe.blockmap", wf)
+
 
 if __name__ == "__main__":
     unittest.main()

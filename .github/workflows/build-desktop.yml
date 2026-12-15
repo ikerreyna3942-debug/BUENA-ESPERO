@@ -61,7 +61,25 @@ jobs:
         working-directory: desktop
         run: |
           npm install
+          npm version "1.4.${{ github.run_number }}" --no-git-tag-version
           npm run build:win
+
+      - name: Verify electron-updater manifest (latest.yml + blockmap)
+        shell: python
+        run: |
+          from pathlib import Path
+          dist = Path("desktop/dist")
+          expected_ver = "1.4.${{ github.run_number }}"
+          setup_exe = dist / "Estudio-IA-Prompts-Odoo-Setup.exe"
+          blockmap = dist / "Estudio-IA-Prompts-Odoo-Setup.exe.blockmap"
+          latest_yml = dist / "latest.yml"
+          assert setup_exe.is_file(), f"Missing {setup_exe}"
+          assert blockmap.is_file(), f"Missing {blockmap}"
+          assert latest_yml.is_file(), f"Missing {latest_yml}"
+          yml_txt = latest_yml.read_text(encoding="utf-8")
+          assert f"version: {expected_ver}" in yml_txt, f"latest.yml version mismatch:\n{yml_txt}"
+          assert "path: Estudio-IA-Prompts-Odoo-Setup.exe" in yml_txt, f"latest.yml path mismatch:\n{yml_txt}"
+          print("electron-updater manifest verified OK:", expected_ver)
 
       - name: Upload Windows desktop artifacts
         uses: actions/upload-artifact@v4
@@ -70,19 +88,20 @@ jobs:
           path: |
             desktop/dist/*.exe
             desktop/dist/*.blockmap
+            desktop/dist/latest.yml
 
-      - name: Publish direct 1-click Windows .exe to GitHub Release
+      - name: Publish direct 1-click Windows .exe + auto-updater manifest to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          SETUP_EXE=$(ls desktop/dist/*Setup*.exe | head -n 1)
-          PORTABLE_EXE=$(ls desktop/dist/*.exe | grep -v "Setup" | head -n 1 || true)
-          cp "$SETUP_EXE" "desktop/dist/Estudio-IA-Prompts-Odoo-Setup.exe"
-          ASSETS=("desktop/dist/Estudio-IA-Prompts-Odoo-Setup.exe")
-          if [ -n "$PORTABLE_EXE" ] && [ -f "$PORTABLE_EXE" ]; then
-            cp "$PORTABLE_EXE" "desktop/dist/Estudio-IA-Prompts-Odoo-Portable.exe"
+          ASSETS=(
+            "desktop/dist/Estudio-IA-Prompts-Odoo-Setup.exe"
+            "desktop/dist/Estudio-IA-Prompts-Odoo-Setup.exe.blockmap"
+            "desktop/dist/latest.yml"
+          )
+          if [ -f "desktop/dist/Estudio-IA-Prompts-Odoo-Portable.exe" ]; then
             ASSETS+=("desktop/dist/Estudio-IA-Prompts-Odoo-Portable.exe")
           fi
           TAG="estudio-ia-windows-latest"
@@ -92,7 +111,7 @@ jobs:
             gh release create "$TAG" "${ASSETS[@]}" \
               --repo "${{ github.repository }}" \
               --title "Estudio IA Prompts + Odoo — Windows (.exe)" \
-              --notes "Instalador directo en 1 clic (.exe) para Windows — Estudio IA Prompts V9 + Alta de Odoo."
+              --notes "Instalador directo en 1 clic (.exe) con auto-actualizador (electron-updater) para Windows — Estudio IA Prompts + Alta de Odoo."
           fi
 
   build-macos:

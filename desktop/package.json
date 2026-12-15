@@ -1,12 +1,15 @@
 {
   "name": "estudio-ia-prompts-odoo",
-  "version": "1.3.8",
+  "version": "1.4.0",
   "description": "Estudio IA Independiente — Prompts + Alta de Odoo 100% (Windows / macOS).",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "build:win": "electron-builder --win --x64 --publish never",
     "build:mac": "electron-builder --mac --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "electron": "^33.2.0",
@@ -18,6 +21,12 @@
     "directories": {
       "output": "dist"
     },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/ikerreyna3942-debug/BUENA-ESPERO/releases/download/estudio-ia-windows-latest"
+      }
+    ],
     "files": [
       "main.js",
       "preload.js",
@@ -49,11 +58,15 @@
       ]
     },
     "nsis": {
+      "artifactName": "Estudio-IA-Prompts-Odoo-Setup.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "include": "installer.nsh"
+    },
+    "portable": {
+      "artifactName": "Estudio-IA-Prompts-Odoo-Portable.${ext}"
     },
     "mac": {
       "target": [

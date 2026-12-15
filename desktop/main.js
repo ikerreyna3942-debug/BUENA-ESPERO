@@ -4,13 +4,23 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch (_eUpdater) {
+  autoUpdater = null;
+}
+
 const IPC_COPY_IMAGE = 'estudio-ia:copy-image-data-url';
 const IPC_GET_APP_INFO = 'estudio-ia:get-app-info';
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 let mainWindow = null;
 let splashWindow = null;
 let backendProc = null;
 let isQuitting = false;
+let updateCheckTimer = null;
+let updatePromptShownForVersion = '';
 
 function registerIpcHandlers() {
   ipcMain.handle(IPC_COPY_IMAGE, async (_event, dataUrl) => {
@@ -299,6 +309,57 @@ function createMainWindow(targetUrl) {
   mainWindow.loadURL(targetUrl);
 }
 
+function setupDesktopAutoUpdater() {
+  if (!autoUpdater || !app.isPackaged) return;
+  if (process.platform !== 'win32') return;
+  if (process.env.PORTABLE_EXECUTABLE_DIR) return;
+
+  try {
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.allowDowngrade = false;
+  } catch (_eCfg) {
+    return;
+  }
+
+  autoUpdater.on('error', () => {});
+  autoUpdater.on('update-downloaded', (info) => {
+    const ver = String((info && info.version) || '').trim();
+    if (ver && updatePromptShownForVersion === ver) return;
+    updatePromptShownForVersion = ver || 'downloaded';
+    const parentWin = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : undefined;
+    dialog.showMessageBox(parentWin, {
+      type: 'info',
+      title: 'Estudio IA — Actualización lista',
+      message: ver ? `Nueva versión ${ver} lista para instalar` : 'Actualización lista para instalar',
+      detail: 'Si estás generando una foto o subiendo archivos, elige "Al cerrar" para instalarla al terminar.',
+      buttons: ['Reiniciar ahora', 'Al cerrar'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    }).then((res) => {
+      if (res && res.response === 0) {
+        isQuitting = true;
+        stopBackend();
+        try {
+          autoUpdater.quitAndInstall(false, true);
+        } catch (_eQuit) {}
+      }
+    }).catch(() => {});
+  });
+
+  const runCheck = () => {
+    try {
+      autoUpdater.checkForUpdates().catch(() => {});
+    } catch (_eChk) {}
+  };
+
+  const initialTimer = setTimeout(runCheck, 4000);
+  if (initialTimer && typeof initialTimer.unref === 'function') initialTimer.unref();
+  updateCheckTimer = setInterval(runCheck, UPDATE_CHECK_INTERVAL_MS);
+  if (updateCheckTimer && typeof updateCheckTimer.unref === 'function') updateCheckTimer.unref();
+}
+
 registerIpcHandlers();
 
 const gotLock = typeof app.requestSingleInstanceLock === 'function' ? app.requestSingleInstanceLock() : true;
@@ -317,6 +378,7 @@ if (!gotLock) {
     try {
       const url = await spawnBackendAndWait(35000);
       createMainWindow(url);
+      setupDesktopAutoUpdater();
     } catch (err) {
       if (splashWindow && !splashWindow.isDestroyed()) {
         splashWindow.close();
@@ -333,6 +395,10 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    if (updateCheckTimer) {
+      clearInterval(updateCheckTimer);
+      updateCheckTimer = null;
+    }
     stopBackend();
   });
 
