@@ -190,19 +190,24 @@ def _render_shared_staging_queue(staging_folder_id: str, staging_label: str) -> 
                         ):
                             _missing_thumbs.append((fid_p, str(item.get("thumbnailLink") or "")))
                 _prefetched_thumbs: Dict[str, bytes] = {}
-                if _missing_thumbs:
-                    def _fetch_one_thumb(pair: Tuple[str, str]) -> Tuple[str, Optional[bytes]]:
+                _url_thumbs = [(fid_p, t_url) for fid_p, t_url in _missing_thumbs if t_url.strip()]
+                if _url_thumbs:
+                    try:
+                        sheets_service.ensure_connected()
+                    except Exception:
+                        pass
+
+                    def _fetch_one_thumb_url(pair: Tuple[str, str]) -> Tuple[str, Optional[bytes]]:
                         f_id, t_link = pair
                         try:
-                            return f_id, sheets_service.get_drive_thumbnail_bytes(
-                                f_id, t_link, allow_full_fallback=True
-                            )
+                            return f_id, sheets_service._download_thumbnail_url(t_link)
                         except Exception:
                             return f_id, None
 
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(_missing_thumbs))) as pool:
-                        for f_id, t_bytes in pool.map(_fetch_one_thumb, _missing_thumbs):
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(_url_thumbs))) as pool:
+                        for f_id, t_bytes in pool.map(_fetch_one_thumb_url, _url_thumbs):
                             if t_bytes:
+                                sheets_service._drive_file_bytes_cache[f"thumb:{f_id}"] = t_bytes
                                 _prefetched_thumbs[f_id] = t_bytes
 
                 for idx_q, item in enumerate(staged_items):

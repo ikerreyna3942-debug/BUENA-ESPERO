@@ -17,12 +17,12 @@ from typing import Any, Dict, List, Tuple
 
 import streamlit as st
 
-from modules.prompt_studio_v8 import render_v8_photos_strip_76
 from modules.prompt_studio_v9 import (
     FURNITURE_FOLDER_CHOICES,
     IMG_TYPES,
     _load_catalog_item_bytes,
     cargar_todo_catalogo_v9,
+    render_v9_photos_strip_76 as render_v8_photos_strip_76,
 )
 from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import (

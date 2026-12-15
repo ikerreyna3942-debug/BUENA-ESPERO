@@ -3202,7 +3202,8 @@ class AIPromptServiceV7:
 
         angle_right_ais = (
             "Strict commercial 3/4 perspective at a 45-degree angle with the furniture FACING TOWARD THE RIGHT "
-            "(front facade oriented toward the RIGHT side of the frame, left side panel/armrest receding cleanly in 3D depth), "
+            "(front facade oriented toward the RIGHT edge of the IMAGE, while the side panel appearing on the LEFT side of the IMAGE "
+            "— the furniture's own right side — recedes cleanly in 3D depth), "
             "camera strictly level (0° roll/tilt) at studio eye-line."
         )
         mode_key = (active_mode or "").strip().lower()
@@ -3418,7 +3419,7 @@ class AIPromptServiceV7:
 
                 if _has_unreached_adj(ext, nw):
                     nw_t = _np.ascontiguousarray(nw.T)
-                    for _ in range(6):
+                    for _ in range(64):
                         prev_cnt = int(ext.sum())
                         ext = _spread_rows(ext, nw)
                         ext = _spread_rows(_np.ascontiguousarray(ext.T), nw_t).T

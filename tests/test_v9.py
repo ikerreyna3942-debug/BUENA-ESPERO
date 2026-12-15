@@ -126,9 +126,9 @@ class TestV9(unittest.TestCase):
             main_prompt_context="Keep matte parota legs and beige bouclé cushions",
         )
         p_34 = res_34["items"][0]["google_ai_studio"]
-        self.assertLess(len(p_34), 2800)
+        self.assertLess(len(p_34), 2950)
         self.assertIn("FACING TOWARD THE RIGHT", p_34)
-        self.assertIn("left side panel receding", p_34)
+        self.assertIn("LEFT side of the IMAGE", p_34)
         self.assertIn("MAIN PROMPT CONTEXT", p_34)
         self.assertIn("Keep matte parota legs", p_34)
         self.assertIn("0° roll", p_34)
@@ -212,7 +212,7 @@ class TestV9(unittest.TestCase):
         )
         p_rot = res_rot["items"][0]["google_ai_studio"]
         self.assertIn("FACING TOWARD THE RIGHT", p_rot)
-        self.assertIn("left side panel receding", p_rot)
+        self.assertIn("LEFT side of the IMAGE", p_rot)
         self.assertIn("0° roll", p_rot)
         self.assertIn("~90%", p_rot)
         self.assertIn("3/4 Derecha", res_rot["items"][0]["label"])

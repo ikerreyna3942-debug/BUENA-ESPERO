@@ -3095,7 +3095,8 @@ class AIPromptServiceV8(AIPromptServiceV7):
 
         angle_right_ais = (
             "Strict commercial 3/4 perspective at a 45-degree angle with the furniture FACING TOWARD THE RIGHT "
-            "(front facade oriented toward the RIGHT side of the frame, left side panel/armrest receding cleanly in 3D depth), "
+            "(front facade oriented toward the RIGHT edge of the IMAGE, while the side panel appearing on the LEFT side of the IMAGE "
+            "— the furniture's own right side — recedes cleanly in 3D depth), "
             "camera strictly level (0° roll/tilt) at studio eye-line."
         )
         main_clause = self._format_active_mode_34_clause(

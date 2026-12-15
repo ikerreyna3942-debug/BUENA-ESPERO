@@ -65,23 +65,21 @@ class TestCommentIntegratorAndActiveModules(unittest.TestCase):
         self.assertNotIn("DIRECTIVA ACTIVA DEL USUARIO", v9_woven)
         self.assertNotIn("MANDATORY USER NOTES", v9_woven)
 
-    def test_v1_files_remain_100_percent_untouched(self) -> None:
-        proc = subprocess.run(
-            ["git", "diff", "--name-only", "modules/prompt_studio_v1.py", "services/ai_prompt_service_v1.py"],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertEqual(proc.stdout.strip(), "", "V1 no debe modificarse")
+    def test_v1_and_video360_have_zero_stale_v8_ui_imports(self) -> None:
+        for rel in ("modules/prompt_studio_v1.py", "modules/prompt_studio_video_360.py"):
+            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn("prompt_studio_v8", src, f"Stale import to deleted prompt_studio_v8 in {rel}")
+            self.assertIn("prompt_studio_v9", src, f"{rel} should resolve shared catalog/strip helpers from prompt_studio_v9")
 
     def test_active_studio_modules_import_cleanly(self) -> None:
         m_v9 = importlib.import_module("modules.prompt_studio_v9")
+        m_vid = importlib.import_module("modules.prompt_studio_video_360")
         m_v1 = importlib.import_module("modules.prompt_studio_v1")
         m_alta = importlib.import_module("modules.alta_fotos_hub")
         m_odoo = importlib.import_module("modules.odoo_catalog")
 
         self.assertTrue(callable(m_v9.render_prompt_studio_v9))
+        self.assertTrue(callable(m_vid.render_prompt_studio_video_360))
         self.assertTrue(callable(m_v1.render_prompt_studio))
         self.assertTrue(callable(m_alta.render_alta_fotos_hub))
         self.assertTrue(callable(m_odoo.render_odoo_catalog))

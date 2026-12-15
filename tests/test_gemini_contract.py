@@ -580,6 +580,8 @@ class TestVersionRetentionContract(unittest.TestCase):
             "services.ai_prompt_service_v9",
             "services.turntable_v9",
             "modules.prompt_studio_v9",
+            "modules.prompt_studio_video_360",
+            "services.video_prompt_service",
             "modules.alta_fotos_hub",
             "modules.odoo_catalog",
             "services.observability",
@@ -591,6 +593,7 @@ class TestVersionRetentionContract(unittest.TestCase):
         main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
         for expected_wire in (
             "modules.prompt_studio_v9",
+            "modules.prompt_studio_video_360",
             "modules.prompt_studio_v1",
             "modules.odoo_catalog",
             "modules.alta_fotos_hub",

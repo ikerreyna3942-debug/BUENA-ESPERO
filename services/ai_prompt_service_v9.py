@@ -43,8 +43,8 @@ CAMERA_LEVEL_LINE = (
 )
 ORIENTATION_34_RIGHT_LINE = (
     "Commercial 3/4 perspective (~35°–45°) with the furniture FACING TOWARD THE RIGHT "
-    "(front face and seat oriented toward the right side of the frame, left side panel receding in 3D depth; "
-    "NEVER facing left, NEVER flat 0° front)."
+    "(front face and seat oriented toward the RIGHT edge of the IMAGE, while the side panel that appears on the LEFT side of the IMAGE "
+    "— the furniture's own right side — recedes cleanly in 3D depth; NEVER facing left, NEVER flat 0° front)."
 )
 WHITE_BG_FRAME_QUALITY_BLOCK = (
     "Pure seamless solid white #FFFFFF (RGB 255,255,255), 0% ground/contact/drop shadows, "

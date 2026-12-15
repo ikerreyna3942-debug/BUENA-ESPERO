@@ -358,8 +358,8 @@ def render_prompt_studio():
         _v1_picked_mueble_bytes = None
         _v1_picked_mueble_name = ""
         try:
-            from modules.prompt_studio_v8 import cargar_todo_catalogo_v8, _load_catalog_item_bytes
-            _v1_muebles_cat, _, _ = cargar_todo_catalogo_v8(0)
+            from modules.prompt_studio_v9 import cargar_todo_catalogo_v9, _load_catalog_item_bytes
+            _v1_muebles_cat, _, _ = cargar_todo_catalogo_v9(0)
             _v1_m_map = {}
             _v1_m_opts = [f"🛋️ Buscar mueble por nombre ({len(_v1_muebles_cat)})"]
             for _mi in _v1_muebles_cat:
