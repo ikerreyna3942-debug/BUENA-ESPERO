@@ -2,8 +2,9 @@
 Servicio de Generación de Prompts para Video 360° de Muebles (Gemini / Google AI Studio / Gema / Veo).
 
 Características principales:
-  * Analiza TODAS las fotos cargadas por el usuario en paralelo (ThreadPoolExecutor + Gemini Vision,
-    con respaldo local resiliente basado en PIL si no hay conexión o cuota), sin límite fijo de orden.
+  * Analiza TODAS las fotos cargadas por el usuario en 1 sola llamada multimodal por lote
+    (hasta 8 fotos por lote) con compresión ligera secuencial (640 px) y liberación inmediata de RAM,
+    evitando picos de memoria en Render Free (512 MB) y ráfagas HTTP 429.
   * Independencia total del orden de las fotos: detecta automáticamente qué ángulo o detalle aporta
     cada imagen (frontal, 3/4 izq/der, lateral izq/der, posterior, superior, detalle de tela/textura,
     detalle de madera/base) y construye un mapa de referencia 3D unificado.
@@ -17,7 +18,7 @@ Características principales:
 
 from __future__ import annotations
 
-import concurrent.futures
+import gc
 import io
 import json
 import os
@@ -65,6 +66,10 @@ _CANONICAL_ROLE_PRIORITY: Tuple[str, ...] = (
     "detalle_textura",
     "detalle_base_patas",
 )
+
+# Tamaño máximo de lote por llamada Vision (1 sola llamada para <=8 fotos; cero ráfagas 429)
+_MAX_PHOTOS_PER_VISION_BATCH = 8
+_VISION_MAX_DIM = 640
 
 
 def _normalize_view_role(raw_role: str) -> str:
@@ -117,36 +122,43 @@ def _infer_view_from_filename(filename: str) -> str:
     return "vista_general"
 
 
-def _prepare_vision_jpeg(img_bytes: bytes, max_dim: int = 1024) -> Tuple[bytes, int, int, str]:
-    """Prepara una imagen RGB segura para Gemini Vision y extrae color dominante aproximado."""
+def _prepare_vision_jpeg(img_bytes: bytes, max_dim: int = _VISION_MAX_DIM) -> Tuple[bytes, int, int, str]:
+    """Prepara una imagen RGB ligera para Gemini Vision con mínimo consumo de RAM."""
     with Image.open(io.BytesIO(img_bytes)) as raw_im:
+        orig_w, orig_h = raw_im.size
+        if (raw_im.format or "").upper() in ("JPEG", "JPG") and max(orig_w, orig_h) > max_dim * 2:
+            try:
+                raw_im.draft("RGB", (max_dim * 2, max_dim * 2))
+            except Exception:
+                pass
         im = ImageOps.exif_transpose(raw_im)
+        w, h = im.size
+        if max(w, h) > max_dim:
+            im = im.copy()
+            im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
         if im.mode in ("RGBA", "LA", "P"):
             rgba = im.convert("RGBA")
             bg = Image.new("RGB", rgba.size, (255, 255, 255))
             bg.paste(rgba, mask=rgba.split()[-1])
             im = bg
-        else:
+        elif im.mode != "RGB":
             im = im.convert("RGB")
-        w, h = im.size
 
-        # Muestreo central para color aproximado en fallback local
-        cw0, ch0 = int(w * 0.25), int(h * 0.25)
-        cw1, ch1 = max(cw0 + 1, int(w * 0.75)), max(ch0 + 1, int(h * 0.75))
-        crop = im.crop((cw0, ch0, cw1, ch1)).resize((24, 24))
-        pxs = list(crop.getdata())
+        sw, sh = im.size
+        cw0, ch0 = int(sw * 0.25), int(sh * 0.25)
+        cw1, ch1 = max(cw0 + 1, int(sw * 0.75)), max(ch0 + 1, int(sh * 0.75))
+        crop = im.crop((cw0, ch0, cw1, ch1)).resize((20, 20))
+        pxs = list(crop.get_flattened_data()) if hasattr(crop, "get_flattened_data") else list(crop.getdata())
         non_white = [p for p in pxs if not (p[0] > 240 and p[1] > 240 and p[2] > 240)]
-        sample = non_white if len(non_white) >= 12 else pxs
+        sample = non_white if len(non_white) >= 10 else pxs
         r_avg = int(round(sum(p[0] for p in sample) / max(1, len(sample))))
         g_avg = int(round(sum(p[1] for p in sample) / max(1, len(sample))))
         b_avg = int(round(sum(p[2] for p in sample) / max(1, len(sample))))
         approx_hex = f"#{r_avg:02X}{g_avg:02X}{b_avg:02X}"
 
-        if max(w, h) > max_dim:
-            im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
         out = io.BytesIO()
-        im.save(out, format="JPEG", quality=88, optimize=True)
-        return out.getvalue(), w, h, approx_hex
+        im.save(out, format="JPEG", quality=78, optimize=True)
+        return out.getvalue(), orig_w, orig_h, approx_hex
 
 
 def _local_fallback_analysis(
@@ -154,16 +166,24 @@ def _local_fallback_analysis(
     filename: str,
     img_bytes: bytes,
     tipo_mueble: str = "",
+    precomputed_meta: Optional[Tuple[int, int, str]] = None,
 ) -> Dict[str, Any]:
-    try:
-        _, w, h, approx_hex = _prepare_vision_jpeg(img_bytes, max_dim=512)
-    except Exception:
-        w, h, approx_hex = 0, 0, ""
+    if precomputed_meta is not None:
+        w, h, approx_hex = precomputed_meta
+    else:
+        try:
+            _, w, h, approx_hex = _prepare_vision_jpeg(img_bytes, max_dim=320)
+        except Exception:
+            w, h, approx_hex = 0, 0, ""
 
     role = _infer_view_from_filename(filename)
     is_closeup = role in ("detalle_textura", "detalle_base_patas")
     furniture = (tipo_mueble or "").strip() or "furniture piece"
-    color_desc = f"dominant surface tone around {approx_hex} (match exact photographic hue and value)" if approx_hex else "exact original photographic color"
+    color_desc = (
+        f"dominant surface tone around {approx_hex} (match exact photographic hue and value)"
+        if approx_hex
+        else "exact original photographic color"
+    )
     return {
         "index": index,
         "filename": filename,
@@ -188,7 +208,10 @@ def _extract_json_dict(raw_text: str) -> Optional[Dict[str, Any]]:
     txt = re.sub(r"\s*```$", "", txt)
     try:
         data = json.loads(txt)
-        return data if isinstance(data, dict) else None
+        if isinstance(data, dict):
+            return data
+        if isinstance(data, list):
+            return {"photos": data}
     except Exception:
         pass
     m = re.search(r"\{.*\}", txt, flags=re.DOTALL)
@@ -202,12 +225,124 @@ def _extract_json_dict(raw_text: str) -> Optional[Dict[str, Any]]:
 
 
 class VideoPromptService:
-    """Analiza múltiples fotos en cualquier orden y construye prompts de Video 360°."""
+    """Analiza múltiples fotos en cualquier orden (1 llamada por lote, bajo consumo de RAM) y construye prompts de Video 360°."""
 
     def get_api_key(self, custom_key: Optional[str] = None) -> str:
         from services.ai_prompt_service_v8 import ai_prompt_service_v8
 
         return ai_prompt_service_v8.get_api_key(custom_key=custom_key)
+
+    def _analyze_batch_vision(
+        self,
+        batch_items: List[Tuple[int, str, bytes, Dict[str, Any]]],
+        *,
+        tipo_mueble: str = "",
+        api_key: str = "",
+    ) -> Dict[int, Dict[str, Any]]:
+        """Envía hasta 8 fotos en UNA SOLA llamada Gemini Vision (bajo RAM, sin ráfagas 429)."""
+        out_map: Dict[int, Dict[str, Any]] = {idx: fb for idx, _fn, _jpg, fb in batch_items}
+        if not api_key or not batch_items:
+            return out_map
+
+        try:
+            from google.genai import types
+            from services.gemini_runtime import (
+                build_genai_client,
+                call_gemini_fast,
+                get_last_vision_meta,
+            )
+
+            client = build_genai_client(api_key)
+            if client is None:
+                return out_map
+
+            contents: List[Any] = []
+            for idx, fname, jpg_bytes, _fb in batch_items:
+                contents.append(f"Photo #{idx} (filename: {fname}):")
+                contents.append(types.Part.from_bytes(data=jpg_bytes, mime_type="image/jpeg"))
+
+            idxs_str = ", ".join(str(idx) for idx, _fn, _jpg, _fb in batch_items)
+            vision_prompt = (
+                "You are a 3D furniture photogrammetry and materials analyst. "
+                f"You are given {len(batch_items)} photo(s) of the SAME furniture piece in arbitrary order "
+                f"(Photo indices: {idxs_str}). NEVER assume the first photo is the front view. "
+                "Inspect EVERY photo and return ONLY a compact valid JSON object with key \"photos\" containing "
+                "one object per photo with these exact keys:\n"
+                '- "index": integer matching the Photo # label above\n'
+                '- "detected_view": one of ["frontal", "3_4_izquierda", "3_4_derecha", '
+                '"lateral_izquierdo", "lateral_derecho", "posterior_trasera", "superior_cenital", '
+                '"detalle_textura", "detalle_base_patas", "vista_general"]\n'
+                '- "furniture_type": concise furniture category in English\n'
+                '- "geometry_summary": 1 concise sentence describing exact silhouette, cushion/seat count, '
+                'backrest/armrest profile, seams/stitching, and leg/base shape visible in THAT photo\n'
+                '- "texture_and_material": concise exact description of fabric weave, leather/wood grain, '
+                'or finish visible in THAT photo\n'
+                '- "exact_colors": exact color tones observed in THAT photo\n'
+                '- "is_closeup_detail": boolean\n'
+                "Be 100% faithful only to what is physically visible. Do not invent measurements."
+            )
+            if tipo_mueble:
+                vision_prompt += f"\nUser hint for furniture type: {tipo_mueble.strip()}"
+            contents.append(vision_prompt)
+
+            cfg = types.GenerateContentConfig(
+                temperature=0.1,
+                response_mime_type="application/json",
+            )
+            resp = call_gemini_fast(
+                client=client,
+                contents=contents,
+                config=cfg,
+                api_key=api_key,
+                max_wall_seconds=18.0,
+            )
+            raw_text = getattr(resp, "text", "") or ""
+            parsed = _extract_json_dict(raw_text)
+            meta = get_last_vision_meta()
+            if not parsed:
+                return out_map
+
+            rows = parsed.get("photos")
+            if not isinstance(rows, list):
+                if "detected_view" in parsed and len(batch_items) == 1:
+                    rows = [parsed]
+                else:
+                    return out_map
+
+            by_idx_fallback = {idx: (fname, fb) for idx, fname, _jpg, fb in batch_items}
+            ordered_idxs = [idx for idx, _fn, _jpg, _fb in batch_items]
+
+            for pos, row in enumerate(rows):
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    r_idx = int(row.get("index")) if row.get("index") is not None else ordered_idxs[pos]
+                except Exception:
+                    if pos < len(ordered_idxs):
+                        r_idx = ordered_idxs[pos]
+                    else:
+                        continue
+                if r_idx not in by_idx_fallback:
+                    continue
+                fname, fb = by_idx_fallback[r_idx]
+                role = _normalize_view_role(str(row.get("detected_view") or fb["detected_view"]))
+                out_map[r_idx] = {
+                    "index": r_idx,
+                    "filename": fname,
+                    "detected_view": role,
+                    "view_label_es": VIEW_ROLE_LABELS_ES[role],
+                    "view_label_en": VIEW_ROLE_LABELS_EN[role],
+                    "furniture_type": str(row.get("furniture_type") or fb["furniture_type"]).strip(),
+                    "geometry_summary": str(row.get("geometry_summary") or fb["geometry_summary"]).strip(),
+                    "texture_and_material": str(row.get("texture_and_material") or fb["texture_and_material"]).strip(),
+                    "exact_colors": str(row.get("exact_colors") or fb["exact_colors"]).strip(),
+                    "is_closeup_detail": bool(row.get("is_closeup_detail", role in ("detalle_textura", "detalle_base_patas"))),
+                    "used_ai": bool(meta.get("used_ai", True)),
+                    "vision_model": str(meta.get("model") or ""),
+                }
+            return out_map
+        except Exception:
+            return out_map
 
     def analyze_single_photo(
         self,
@@ -218,80 +353,19 @@ class VideoPromptService:
         tipo_mueble: str = "",
         api_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Analiza una foto individual con Gemini Vision para detectar su ángulo, geometría y textura."""
-        fallback = _local_fallback_analysis(index, filename, img_bytes, tipo_mueble=tipo_mueble)
+        """Analiza una foto individual reutilizando el analizador ligero por lote."""
         active_key = (api_key or "").strip() or self.get_api_key()
-        if not active_key or not img_bytes:
-            return fallback
-
         try:
-            from google.genai import types
-            from services.gemini_runtime import (
-                build_genai_client,
-                call_gemini_fast,
-                get_last_vision_meta,
+            jpg_bytes, w, h, approx_hex = _prepare_vision_jpeg(img_bytes, max_dim=_VISION_MAX_DIM)
+            fb = _local_fallback_analysis(
+                index, filename, img_bytes, tipo_mueble=tipo_mueble, precomputed_meta=(w, h, approx_hex)
             )
-
-            jpeg_bytes, _w, _h, _hex = _prepare_vision_jpeg(img_bytes, max_dim=1024)
-            client = build_genai_client(active_key)
-            if client is None:
-                return fallback
-
-            vision_prompt = (
-                "You are a 3D furniture photogrammetry and materials analyst. "
-                "Inspect this single furniture photo carefully and return ONLY a compact valid JSON object "
-                "with these exact keys:\n"
-                '- "detected_view": one of ["frontal", "3_4_izquierda", "3_4_derecha", '
-                '"lateral_izquierdo", "lateral_derecho", "posterior_trasera", "superior_cenital", '
-                '"detalle_textura", "detalle_base_patas", "vista_general"]\n'
-                '- "furniture_type": concise furniture category in English (e.g. "3-seater upholstered sofa", '
-                '"accent armchair", "dining chair", "wooden credenza", "bed frame")\n'
-                '- "geometry_summary": 1-2 concise sentences describing exact silhouette, cushion/seat count, '
-                'backrest/armrest profile, tufting/seams/stitching, and leg/base shape visible in THIS photo\n'
-                '- "texture_and_material": concise exact description of fabric weave, leather/bouclé/linen/velvet '
-                'grain, wood grain/finish, or metal finish visible in THIS photo\n'
-                '- "exact_colors": exact color tones of upholstery, wood, and legs/base\n'
-                '- "is_closeup_detail": boolean (true if macro/close-up of fabric/material/base, false otherwise)\n'
-                "Be 100% faithful only to what is physically visible. Do not invent measurements or unseen parts."
-            )
-            if tipo_mueble:
-                vision_prompt += f"\nUser hint for furniture type: {tipo_mueble.strip()}"
-
-            part_img = types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg")
-            cfg = types.GenerateContentConfig(
-                temperature=0.1,
-                response_mime_type="application/json",
-            )
-            resp = call_gemini_fast(
-                client=client,
-                contents=[part_img, vision_prompt],
-                config=cfg,
-                api_key=active_key,
-                max_wall_seconds=16.0,
-            )
-            raw_text = getattr(resp, "text", "") or ""
-            parsed = _extract_json_dict(raw_text)
-            meta = get_last_vision_meta()
-            if not parsed:
-                return fallback
-
-            role = _normalize_view_role(str(parsed.get("detected_view") or fallback["detected_view"]))
-            return {
-                "index": index,
-                "filename": filename,
-                "detected_view": role,
-                "view_label_es": VIEW_ROLE_LABELS_ES[role],
-                "view_label_en": VIEW_ROLE_LABELS_EN[role],
-                "furniture_type": str(parsed.get("furniture_type") or fallback["furniture_type"]).strip(),
-                "geometry_summary": str(parsed.get("geometry_summary") or fallback["geometry_summary"]).strip(),
-                "texture_and_material": str(parsed.get("texture_and_material") or fallback["texture_and_material"]).strip(),
-                "exact_colors": str(parsed.get("exact_colors") or fallback["exact_colors"]).strip(),
-                "is_closeup_detail": bool(parsed.get("is_closeup_detail", role in ("detalle_textura", "detalle_base_patas"))),
-                "used_ai": bool(meta.get("used_ai", True)),
-                "vision_model": str(meta.get("model") or ""),
-            }
         except Exception:
-            return fallback
+            return _local_fallback_analysis(index, filename, img_bytes, tipo_mueble=tipo_mueble)
+        if not active_key:
+            return fb
+        res_map = self._analyze_batch_vision([(index, filename, jpg_bytes, fb)], tipo_mueble=tipo_mueble, api_key=active_key)
+        return res_map.get(index, fb)
 
     def analyze_all_photos_parallel(
         self,
@@ -300,7 +374,11 @@ class VideoPromptService:
         tipo_mueble: str = "",
         api_key: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Analiza TODAS las fotos en paralelo preservando el índice de carga (Image 1..N)."""
+        """
+        Analiza TODAS las fotos preservando el índice de carga (Image 1..N) con mínimo RAM:
+        decodifica secuencialmente a 640 px y envía en 1 sola llamada Vision por lote (<=8 fotos),
+        evitando OOM en Render Free (512 MB) y ráfagas HTTP 429.
+        """
         valid: List[Tuple[int, str, bytes]] = [
             (idx, str(fname or f"foto_{idx}.png"), raw)
             for idx, (fname, raw) in enumerate(photos or [], start=1)
@@ -310,31 +388,27 @@ class VideoPromptService:
             return []
 
         active_key = (api_key or "").strip() or self.get_api_key()
-        if len(valid) == 1:
-            idx, fname, raw = valid[0]
-            return [self.analyze_single_photo(idx, fname, raw, tipo_mueble=tipo_mueble, api_key=active_key)]
+        prepared: List[Tuple[int, str, Optional[bytes], Dict[str, Any]]] = []
+        for idx, fname, raw in valid:
+            try:
+                jpg_bytes, w, h, approx_hex = _prepare_vision_jpeg(raw, max_dim=_VISION_MAX_DIM)
+                fb = _local_fallback_analysis(
+                    idx, fname, raw, tipo_mueble=tipo_mueble, precomputed_meta=(w, h, approx_hex)
+                )
+                prepared.append((idx, fname, jpg_bytes, fb))
+            except Exception:
+                fb = _local_fallback_analysis(idx, fname, raw, tipo_mueble=tipo_mueble)
+                prepared.append((idx, fname, None, fb))
+        gc.collect()
 
-        results_by_idx: Dict[int, Dict[str, Any]] = {}
-        max_workers = min(6, len(valid))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
-            future_map = {
-                ex.submit(
-                    self.analyze_single_photo,
-                    idx,
-                    fname,
-                    raw,
-                    tipo_mueble=tipo_mueble,
-                    api_key=active_key,
-                ): idx
-                for idx, fname, raw in valid
-            }
-            for fut in concurrent.futures.as_completed(future_map):
-                idx = future_map[fut]
-                try:
-                    results_by_idx[idx] = fut.result()
-                except Exception:
-                    orig = next(v for v in valid if v[0] == idx)
-                    results_by_idx[idx] = _local_fallback_analysis(idx, orig[1], orig[2], tipo_mueble=tipo_mueble)
+        results_by_idx: Dict[int, Dict[str, Any]] = {idx: fb for idx, _fn, _jpg, fb in prepared}
+        if active_key:
+            vision_ready = [(idx, fname, jpg, fb) for idx, fname, jpg, fb in prepared if jpg]
+            for start in range(0, len(vision_ready), _MAX_PHOTOS_PER_VISION_BATCH):
+                chunk = vision_ready[start : start + _MAX_PHOTOS_PER_VISION_BATCH]
+                batch_res = self._analyze_batch_vision(chunk, tipo_mueble=tipo_mueble, api_key=active_key)
+                results_by_idx.update(batch_res)
+            gc.collect()
 
         return [results_by_idx[idx] for idx, _fname, _raw in valid]
 
@@ -364,7 +438,6 @@ class VideoPromptService:
         clean_medidas = (medidas_texto or "").strip()
         clean_notes = (custom_notes or "").strip()
 
-        # Consenso de tipo de mueble independiente del orden
         if clean_tipo:
             subject_name = clean_tipo
         else:
@@ -376,14 +449,12 @@ class VideoPromptService:
             ]
             subject_name = detected_types[0] if detected_types else "furniture piece"
 
-        # Orden canónico lógico por rol visual (para síntesis 3D determinista sin importar el orden de carga)
         priority_map = {role: pos for pos, role in enumerate(_CANONICAL_ROLE_PRIORITY)}
         canonical_sorted = sorted(
             analyses,
             key=lambda a: (priority_map.get(a.get("detected_view", "vista_general"), 99), int(a.get("index", 0))),
         )
 
-        # Mapa completo de TODAS las fotos (sin importar el orden en que el usuario las adjunte)
         ref_map_lines: List[str] = []
         for a in canonical_sorted:
             idx = a.get("index", 1)
@@ -398,7 +469,6 @@ class VideoPromptService:
             )
         ref_map_block = "\n".join(ref_map_lines) if ref_map_lines else "  - Analyze all attached reference photos."
 
-        # Síntesis unificada de geometría, textura y color a partir de TODAS las fotos
         geom_notes = []
         tex_notes = []
         color_notes = []
@@ -426,7 +496,6 @@ class VideoPromptService:
             else "Match the exact rear/back panel structure and upholstery/wood finish shown in the rear reference photo."
         )
 
-        # Bloque OPCIONAL de SKU y Medidas: SOLO se incluye si el usuario proporcionó medidas (o SKU)
         dimensions_block = ""
         if clean_medidas:
             sku_tag = f" (SKU: {clean_sku})" if clean_sku else ""

@@ -1,16 +1,18 @@
 """
 Interfaz de Generación de Prompts para Video 360° de Muebles (Gemini / Google AI Studio / Gema / Veo).
 
-Cumple estrictamente las reglas del proyecto:
+Cumple estrictamente las reglas del proyecto y optimización de memoria para Render Free (512 MB) y celular:
   * Encabezado compacto de 1 sola línea con barra opcional de SKU / Mueble / Medidas.
-  * Subida libre de múltiples fotos por clic o arrastrar/soltar en cualquier orden + búsqueda
-    rápida opcional en Drive (RENDER, SUBIR, Cotización, SM S Mueblería).
+  * Subida libre de múltiples fotos por clic o arrastrar/soltar en cualquier orden.
+  * Carga diferida (lazy) del catálogo de Drive únicamente cuando el usuario decide buscar en Drive.
   * Tira de vistas previas de 76x76 px con zoom al pasar el cursor y botón 🖼️ Copiar foto.
+  * Cero duplicación de bytes pesados en session_state ni iframes base64 gigantes al copiar texto.
   * Cero credenciales en interfaz y cero elementos o textos extra no solicitados.
 """
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import unicodedata
 from typing import Any, Dict, List, Tuple
@@ -41,6 +43,7 @@ def _clear_video360_form_state() -> None:
     st.session_state.pop(f"video360_notas_{old_ck}", None)
     st.session_state.pop(f"video360_drive_q_{old_ck}", None)
     st.session_state.pop(f"video360_drive_sel_{old_ck}", None)
+    st.session_state.pop(f"video360_use_drive_{old_ck}", None)
     st.session_state.pop("sku_loaded_data_video360", None)
     st.session_state.pop("sku_last_searched_video360", None)
     st.session_state["_video360_reset_sku_widgets"] = True
@@ -185,9 +188,6 @@ section[data-testid="stFileUploaderDropzone"] {
         tipo_mueble = (sku.get("tipo_mueble") or "").strip()
         medidas_final = (sku.get("medidas") or "").strip()
 
-    tick = int(st.session_state.get("v9_render_tick", 0))
-    all_muebles_cat, _, _ = cargar_todo_catalogo_v9(tick)
-
     col_work, col_out = st.columns([1.15, 1.35], gap="small")
 
     with col_work:
@@ -201,64 +201,71 @@ section[data-testid="stFileUploaderDropzone"] {
                 label_visibility="collapsed",
             )
 
-            # Búsqueda rápida opcional en catálogo Drive (sin saturar el DOM con 5,000+ opciones)
-            folder_labels = list(FURNITURE_FOLDER_CHOICES.keys())
-            if st.session_state.get("video360_keep_folder") not in folder_labels:
-                st.session_state["video360_keep_folder"] = folder_labels[0]
-
-            c_dir, c_q = st.columns([1.0, 1.35], gap="small", vertical_alignment="center")
-            with c_dir:
-                folder_label = st.selectbox(
-                    "Carpeta",
-                    folder_labels,
-                    key="video360_keep_folder",
-                    label_visibility="collapsed",
-                )
-                folder_key = FURNITURE_FOLDER_CHOICES[folder_label]
-            with c_q:
-                drive_q = st.text_input(
-                    "Buscar en Drive",
-                    key=f"video360_drive_q_{ck}",
-                    placeholder="🔍 Buscar en Drive (opcional)",
-                    label_visibility="collapsed",
-                )
-
-            filtered_cat = _filter_catalog_by_folder(all_muebles_cat, folder_key)
+            # Catálogo Drive diferido (se carga solo si el usuario activa Drive para ahorrar RAM en Render/móvil)
+            use_drive = st.checkbox(
+                "📂 Buscar fotos en Drive",
+                value=False,
+                key=f"video360_use_drive_{ck}",
+            )
             label_to_item: Dict[str, Dict[str, str]] = {}
-            all_labels: List[str] = []
-            for it in filtered_cat:
-                nm = str(it.get("name") or "").strip()
-                src = str(it.get("source") or "").strip()
-                if not nm:
-                    continue
-                lbl = f"[{src}] {nm}" if (folder_key == "ALL" and src) else nm
-                if lbl in label_to_item:
-                    continue
-                label_to_item[lbl] = it
-                all_labels.append(lbl)
-
-            prev_sel = list(st.session_state.get(f"video360_drive_sel_{ck}", []) or [])
-            q_norm = _norm_search(drive_q)
-            if q_norm:
-                tokens = [t for t in q_norm.split() if t]
-                matched = [
-                    lbl for lbl in all_labels
-                    if all(tok in _norm_search(lbl) for tok in tokens)
-                ][:60]
-            else:
-                matched = all_labels[:60]
-
-            # Mantener siempre las opciones ya seleccionadas para que Streamlit no las descarte
-            visible_options = list(dict.fromkeys(prev_sel + matched))
             sel_drive_labels: List[str] = []
-            if visible_options:
-                sel_drive_labels = st.multiselect(
-                    "Drive",
-                    options=visible_options,
-                    key=f"video360_drive_sel_{ck}",
-                    placeholder="📂 Elegir fotos de Drive (opcional)",
-                    label_visibility="collapsed",
-                )
+            if use_drive:
+                tick = int(st.session_state.get("v9_render_tick", 0))
+                all_muebles_cat, _, _ = cargar_todo_catalogo_v9(tick)
+                folder_labels = list(FURNITURE_FOLDER_CHOICES.keys())
+                if st.session_state.get("video360_keep_folder") not in folder_labels:
+                    st.session_state["video360_keep_folder"] = folder_labels[0]
+
+                c_dir, c_q = st.columns([1.0, 1.35], gap="small", vertical_alignment="center")
+                with c_dir:
+                    folder_label = st.selectbox(
+                        "Carpeta",
+                        folder_labels,
+                        key="video360_keep_folder",
+                        label_visibility="collapsed",
+                    )
+                    folder_key = FURNITURE_FOLDER_CHOICES[folder_label]
+                with c_q:
+                    drive_q = st.text_input(
+                        "Buscar en Drive",
+                        key=f"video360_drive_q_{ck}",
+                        placeholder="🔍 Buscar en Drive",
+                        label_visibility="collapsed",
+                    )
+
+                filtered_cat = _filter_catalog_by_folder(all_muebles_cat, folder_key)
+                all_labels: List[str] = []
+                for it in filtered_cat:
+                    nm = str(it.get("name") or "").strip()
+                    src = str(it.get("source") or "").strip()
+                    if not nm:
+                        continue
+                    lbl = f"[{src}] {nm}" if (folder_key == "ALL" and src) else nm
+                    if lbl in label_to_item:
+                        continue
+                    label_to_item[lbl] = it
+                    all_labels.append(lbl)
+
+                prev_sel = list(st.session_state.get(f"video360_drive_sel_{ck}", []) or [])
+                q_norm = _norm_search(drive_q)
+                if q_norm:
+                    tokens = [t for t in q_norm.split() if t]
+                    matched = [
+                        lbl for lbl in all_labels
+                        if all(tok in _norm_search(lbl) for tok in tokens)
+                    ][:60]
+                else:
+                    matched = all_labels[:60]
+
+                visible_options = list(dict.fromkeys(prev_sel + matched))
+                if visible_options:
+                    sel_drive_labels = st.multiselect(
+                        "Drive",
+                        options=visible_options,
+                        key=f"video360_drive_sel_{ck}",
+                        placeholder="📂 Elegir fotos de Drive",
+                        label_visibility="collapsed",
+                    )
 
             all_photos_triples, failed_files = _collect_all_video360_photos(
                 up_photos,
@@ -310,10 +317,12 @@ section[data-testid="stFileUploaderDropzone"] {
                             medidas_texto=medidas_final,
                             custom_notes=notas,
                         )
-                    res["copy_photos"] = photos_pairs
+                    # Nunca guardar copias crudas pesadas de fotos en session_state (evita OOM en Render 512MB)
+                    res.pop("copy_photos", None)
                     gen_id = int(st.session_state.get(f"video360_gen_id_{ck}", 0)) + 1
                     st.session_state[f"video360_gen_id_{ck}"] = gen_id
                     st.session_state["video360_result"] = res
+                    gc.collect()
 
     with col_out:
         res = st.session_state.get("video360_result")
@@ -337,7 +346,6 @@ section[data-testid="stFileUploaderDropzone"] {
                     )
                     st.caption(f"📸 {len(analyses)} foto(s): {roles_str}")
 
-                copy_photos = res.get("copy_photos") or []
                 t_vid, t_gem = st.tabs(["🎬 Prompt Video 360°", "💎 Instrucciones Gema"])
                 with t_vid:
                     v_txt = res.get("video_prompt", "")
@@ -347,7 +355,6 @@ section[data-testid="stFileUploaderDropzone"] {
                         key=f"video360_cp_main_{ck}_{gen_id}",
                         extra_link_url="https://accounts.google.com/AccountChooser?continue=https://gemini.google.com/app",
                         extra_link_label="♊ Gemini",
-                        photos=copy_photos,
                     )
                     st.text_area(
                         "Prompt Video 360°",

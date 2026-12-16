@@ -120,8 +120,35 @@ class TestVideo360PromptService(unittest.TestCase):
         self.assertIn('render_sku_autofill_bar("video360", inline_header=True)', ui_src)
         self.assertIn("release_drag_only_uploader_guard()", ui_src)
         self.assertNotIn("inject_drag_only_uploader_guard", ui_src)
+        self.assertIn("if use_drive:", ui_src)
+        self.assertNotIn('res["copy_photos"] =', ui_src)
         for forbidden in ("GEMINI_API_KEY", "secrets.toml", "api_key_input", "password"):
             self.assertNotIn(forbidden, ui_src)
+
+    def test_six_photos_use_single_batch_vision_call(self) -> None:
+        six_photos = [
+            (f"Generated_Image_{i}.png", _make_png((130 + i * 5, 120 + i * 4, 110 + i * 3)))
+            for i in range(1, 7)
+        ]
+        batch_calls = []
+
+        def _fake_batch(batch_items, *, tipo_mueble="", api_key=""):
+            batch_calls.append(len(batch_items))
+            return {idx: fb for idx, _fn, _jpg, fb in batch_items}
+
+        orig = self.svc._analyze_batch_vision
+        self.svc._analyze_batch_vision = _fake_batch  # type: ignore[method-assign]
+        try:
+            analyses = self.svc.analyze_all_photos_parallel(
+                six_photos,
+                tipo_mueble="Sofá",
+                api_key="AIzaFakeTestKey1234567890",
+            )
+        finally:
+            self.svc._analyze_batch_vision = orig  # type: ignore[method-assign]
+
+        self.assertEqual(len(analyses), 6)
+        self.assertEqual(batch_calls, [6], f"Expected 1 single batch call for 6 photos, got {batch_calls}")
 
 
 if __name__ == "__main__":
