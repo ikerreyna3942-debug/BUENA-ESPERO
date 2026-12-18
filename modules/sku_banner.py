@@ -35,13 +35,17 @@ def render_sku_autofill_bar(version_key: str, inline_header: bool = False):
         st.session_state[k_loaded] = None
         st.session_state[k_last_searched] = ""
     elif len(sku_clean) >= 3 and sku_clean != last_searched:
-        st.session_state[k_last_searched] = sku_clean
         info = sheets_service.get_furniture_by_sku(sku_clean, force_refresh=False)
+        if not info:
+            info = sheets_service.get_furniture_by_sku(sku_clean, force_refresh=True)
         if info:
+            st.session_state[k_last_searched] = sku_clean
             st.session_state[k_loaded] = info
             st.session_state[k_tipo] = info.get("tipo_mueble", "")
             st.session_state[k_medidas] = info.get("medidas", "")
         else:
+            if getattr(sheets_service, "service", None) is not None:
+                st.session_state[k_last_searched] = sku_clean
             if had_loaded:
                 st.session_state[k_tipo] = ""
                 st.session_state[k_medidas] = ""

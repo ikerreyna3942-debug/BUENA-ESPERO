@@ -308,13 +308,22 @@ section[data-testid="stFileUploaderDropzone"] {
                 if not all_photos_triples:
                     st.error("Sube o selecciona al menos 1 foto del mueble.")
                 else:
+                    eff_tipo = tipo_mueble
+                    eff_medidas = medidas_final
+                    if sku_code and not eff_medidas:
+                        from services.sheets_service import sheets_service
+                        sku_info = sheets_service.get_furniture_by_sku(sku_code, force_refresh=True)
+                        if sku_info:
+                            eff_medidas = (sku_info.get("medidas") or "").strip()
+                            if not eff_tipo:
+                                eff_tipo = (sku_info.get("tipo_mueble") or sku_info.get("nombre") or "").strip()
                     photos_pairs = [(nm, raw) for nm, raw, _badge in all_photos_triples]
                     with st.spinner(f"Analizando {len(photos_pairs)} foto(s)..."):
                         res = video_prompt_service.build_video_360_prompts(
                             photos_pairs,
                             sku_code=sku_code,
-                            tipo_mueble=tipo_mueble,
-                            medidas_texto=medidas_final,
+                            tipo_mueble=eff_tipo,
+                            medidas_texto=eff_medidas,
                             custom_notes=notas,
                         )
                     # Nunca guardar copias crudas pesadas de fotos en session_state (evita OOM en Render 512MB)

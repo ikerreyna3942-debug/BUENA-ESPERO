@@ -403,13 +403,22 @@ section[data-testid="stFileUploaderDropzone"] {
                 if not all_photos_triples:
                     st.error("Sube o selecciona al menos 1 foto del mueble.")
                 else:
+                    eff_tipo = tipo_mueble
+                    eff_medidas = medidas_final
+                    if sku_code and not eff_medidas:
+                        from services.sheets_service import sheets_service
+                        sku_info = sheets_service.get_furniture_by_sku(sku_code, force_refresh=True)
+                        if sku_info:
+                            eff_medidas = (sku_info.get("medidas") or "").strip()
+                            if not eff_tipo:
+                                eff_tipo = (sku_info.get("tipo_mueble") or sku_info.get("nombre") or "").strip()
                     photos_pairs = [(nm, raw) for nm, raw, _badge in all_photos_triples]
                     with st.spinner(f"Analizando {len(photos_pairs)} foto(s) para Web 1080×1080..."):
                         res = web_prompt_service.build_web_pack(
                             photos_pairs,
                             sku_code=sku_code,
-                            tipo_mueble=tipo_mueble,
-                            medidas_texto=medidas_final,
+                            tipo_mueble=eff_tipo,
+                            medidas_texto=eff_medidas,
                             fabric_label=fabric_label,
                             fabric_filename=fabric_name,
                             fabric_bytes=fabric_bytes,
@@ -447,6 +456,8 @@ section[data-testid="stFileUploaderDropzone"] {
                     meta_bits.append("🪵 Madera")
                 if res.get("sku_code"):
                     meta_bits.append(f"SKU {res['sku_code']}")
+                if res.get("medidas_texto"):
+                    meta_bits.append(f"📏 {res['medidas_texto']}")
                 st.caption(" · ".join(meta_bits))
 
                 items = res.get("items") or []
