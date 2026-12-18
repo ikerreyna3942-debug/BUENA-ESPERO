@@ -148,8 +148,8 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
 
     def test_main_wiring_packaging_and_zero_credentials(self) -> None:
         main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
-        self.assertIn('"🌐 Web"', main_src)
-        self.assertIn('key="btn_web_mode"', main_src)
+        self.assertIn('"📄 Página"', main_src)
+        self.assertIn('key="btn_pagina_mode"', main_src)
         self.assertIn("from modules.prompt_studio_web import render_prompt_studio_web", main_src)
 
         spec_src = (REPO_ROOT / "packaging" / "estudio_ia_backend.spec").read_text(encoding="utf-8")

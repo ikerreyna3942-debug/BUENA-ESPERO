@@ -77,8 +77,11 @@ jobs:
       - name: Run Video 360° prompt generator tests
         run: python -m unittest tests/test_video_360.py -v
 
-      - name: Run Web (creatamuebles.com) studio tests
+      - name: Run Página (creatamuebles.com 8 fotos) studio tests
         run: python -m unittest tests/test_web_studio.py -v
+
+      - name: Run Web por Marca (Shopify Broadcast-IT) studio tests
+        run: python -m unittest tests/test_web_marca.py -v
 
       - name: Run Project B Apps Script tests
         run: node --test apps_script/project_b_prompts_odoo.test.mjs

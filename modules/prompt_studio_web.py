@@ -385,7 +385,7 @@ section[data-testid="stFileUploaderDropzone"] {
             b_gen, b_clr = st.columns([1.65, 0.75], gap="small")
             with b_gen:
                 go_clicked = st.button(
-                    "🌐 Generar Web (8 fotos)",
+                    "📄 Generar Página (8 fotos)",
                     type="primary",
                     use_container_width=True,
                     key=f"web_btn_go_{ck}",

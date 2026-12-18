@@ -706,12 +706,21 @@ def main():
 
     def _on_version_change() -> None:
         st.session_state["video360_active"] = False
+        st.session_state["pagina_mode_active"] = False
         st.session_state["web_mode_active"] = False
 
     def _toggle_video360_mode() -> None:
         new_val = not bool(st.session_state.get("video360_active", False))
         st.session_state["video360_active"] = new_val
         if new_val:
+            st.session_state["pagina_mode_active"] = False
+            st.session_state["web_mode_active"] = False
+
+    def _toggle_pagina_mode() -> None:
+        new_val = not bool(st.session_state.get("pagina_mode_active", False))
+        st.session_state["pagina_mode_active"] = new_val
+        if new_val:
+            st.session_state["video360_active"] = False
             st.session_state["web_mode_active"] = False
 
     def _toggle_web_mode() -> None:
@@ -719,6 +728,7 @@ def main():
         st.session_state["web_mode_active"] = new_val
         if new_val:
             st.session_state["video360_active"] = False
+            st.session_state["pagina_mode_active"] = False
 
     _APP_OPTIONS = ("🤖 Prompts + IA", "📦 Alta de Odoo", "🚀 Alta de Fotos")
     pending_app = st.session_state.pop("_pending_active_app", None)
@@ -740,7 +750,7 @@ def main():
             _valid_versions = ["🍌 V9 · NB3", "V1"]
             if st.session_state.get("sidebar_version") not in _valid_versions:
                 st.session_state["sidebar_version"] = "🍌 V9 · NB3"
-            c_v_sel, c_v_vid, c_v_web = st.columns([0.95, 0.95, 0.72], gap="small", vertical_alignment="center")
+            c_v_sel, c_v_vid, c_v_pag, c_v_web = st.columns([0.92, 0.86, 0.72, 0.64], gap="small", vertical_alignment="center")
             with c_v_sel:
                 ver_raw = st.selectbox(
                     "Versión:",
@@ -758,6 +768,15 @@ def main():
                     use_container_width=True,
                     key="btn_video_360_mode",
                     on_click=_toggle_video360_mode,
+                )
+            with c_v_pag:
+                is_pag_active = bool(st.session_state.get("pagina_mode_active", False))
+                st.button(
+                    "📄 Página",
+                    type="primary" if is_pag_active else "secondary",
+                    use_container_width=True,
+                    key="btn_pagina_mode",
+                    on_click=_toggle_pagina_mode,
                 )
             with c_v_web:
                 is_web_active = bool(st.session_state.get("web_mode_active", False))
@@ -807,12 +826,20 @@ def main():
         render_alta_fotos_hub()
         return
 
-    if st.session_state.get("web_mode_active", False):
-        set_run_context("studio_web")
+    if st.session_state.get("pagina_mode_active", False):
+        set_run_context("studio_pagina")
         from modules.ui_helpers import release_drag_only_uploader_guard
         release_drag_only_uploader_guard()
         from modules.prompt_studio_web import render_prompt_studio_web
         render_prompt_studio_web()
+        return
+
+    if st.session_state.get("web_mode_active", False):
+        set_run_context("studio_web_marca")
+        from modules.ui_helpers import release_drag_only_uploader_guard
+        release_drag_only_uploader_guard()
+        from modules.prompt_studio_web_marca import render_prompt_studio_web_marca
+        render_prompt_studio_web_marca()
         return
 
     if st.session_state.get("video360_active", False):
