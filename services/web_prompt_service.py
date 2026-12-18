@@ -3,24 +3,25 @@ Servicio de Generación de Paquete Web CREATA (`creatamuebles.com`) — Botón �
 
 Estándar técnico verificado directamente en `creatamuebles.com` (ej. Portofino silla parota gloss cotton):
   * Tamaño oficial web: 1080 × 1080 px (cuadrado 1:1), fondo blanco puro #FFFFFF (RGB 255,255,255),
-    0% sombras (sin sombra de piso, contacto ni reflejo).
+    0% sombras (sin sombra de piso, contacto ni reflejo) en vistas de estudio 1–6.
   * Bloqueo estricto de geometría, textura y color original (salvo cuando el usuario selecciona
     opcionalmente un cambio de tela y/o madera).
   * Analiza TODAS las fotos del mueble subidas en cualquier orden en 1 sola llamada Vision por lote
     (bajo consumo de RAM, compatible con Render Free 512 MB y celular).
   * Considera SKU y medidas (desde Google Sheets o manuales) en proporciones 1:1, Isométrico (#7)
-    y Descripción Web (#10).
-  * Genera exactamente los 10 entregables web:
+    y Descripción Web.
+  * Prompt maestro compacto anti-alucinación (sin repetición de bloques + re-anclaje directo a las
+    fotos originales en cada toma 4–8 para evitar deriva visual a partir de la 4ª foto) generando las
+    8 fotos de golpe en orden exacto a 1080 × 1080 px:
       1. Foto frontal (1080x1080 #FFFFFF)
-      2. Foto 3/4 mirando a la derecha viendo el mueble de frente (1080x1080 #FFFFFF)
-      3. Foto lateral (1080x1080 #FFFFFF)
-      4. Foto 3/4 posterior mirando a la derecha (1080x1080 #FFFFFF)
+      2. Foto lateral (1080x1080 #FFFFFF)
+      3. Posición 3/4 mirando a la derecha (1080x1080 #FFFFFF)
+      4. Posición posterior 3/4 mirando a la derecha (1080x1080 #FFFFFF)
       5. Foto trasera (1080x1080 #FFFFFF)
       6. Foto desde arriba / cenital (1080x1080 #FFFFFF)
-      7. Foto isométrico estilo creatamuebles.com con cotas exactas (analizando todas las fotos)
-      8. Foto en un ambiente bonito editorial (1080x1080)
-      9. Foto del ambiente estilo página web creatamuebles.com (sin repetir el ambiente #8)
-     10. Descripción del mueble lista para publicar con el estilo exacto de creatamuebles.com
+      7. Isométrico técnico blanco y negro estilo CAD con cotas (analizando todas las fotos)
+      8. Ambiente lifestyle estilo creatamuebles.com (1080x1080)
+  * Más la Descripción web lista para publicar en `creatamuebles.com` en su pestaña dedicada.
 """
 
 from __future__ import annotations
@@ -45,15 +46,14 @@ WEB_SIZE_LABEL = f"{WEB_TARGET_PX} x {WEB_TARGET_PX} px (1:1 square)"
 
 WEB_ITEMS_SPEC: List[Tuple[int, str, str]] = [
     (1, "frontal", "1. Foto frontal"),
-    (2, "tres_cuartos_derecha", "2. Foto 3/4 derecha (visto de frente)"),
-    (3, "lateral", "3. Foto lateral"),
-    (4, "tres_cuartos_posterior_derecha", "4. 3/4 posterior derecha"),
+    (2, "lateral", "2. Foto lateral"),
+    (3, "tres_cuartos_derecha", "3. Posición 3/4 mirando a la derecha"),
+    (4, "tres_cuartos_posterior_derecha", "4. Posición posterior 3/4 mirando a la derecha"),
     (5, "trasera", "5. Foto trasera"),
     (6, "superior", "6. Foto desde arriba"),
     (7, "isometrico", "7. Isométrico con medidas"),
-    (8, "ambiente_editorial", "8. Ambiente bonito (editorial)"),
-    (9, "ambiente_web_creata", "9. Ambiente estilo web CREATA (distinto al #8)"),
-    (10, "descripcion_web", "10. Descripción web CREATA"),
+    (8, "ambiente_web", "8. Ambiente"),
+    (9, "descripcion_web", "Descripción web CREATA"),
 ]
 
 
@@ -87,58 +87,34 @@ def _parse_dimensions_cm(medidas_texto: str) -> Dict[str, str]:
     return out
 
 
-def _infer_room_pair_for_furniture(subject_name: str) -> Tuple[str, str]:
-    """Devuelve 2 ambientes arquitectónicos COMPLETAMENTE DISTINTOS para foto #8 y foto #9 (nunca repetidos)."""
+def _infer_ambient_scene_for_furniture(subject_name: str) -> str:
+    """Devuelve un ambiente arquitectónico editorial de alta gama estilo creatamuebles.com acorde al tipo de mueble."""
     s = (subject_name or "").lower()
     if any(k in s for k in ("silla", "chair", "comedor", "dining", "banco", "stool")):
-        env_8 = (
-            "Sunlit architectural dining room in warm Mediterranean-contemporary style: honed travertine dining table edge, "
-            "warm plaster ivory walls, pale oak wide-plank floor, sculptural ceramic vessel with olive branches, "
-            "soft morning sunlight streaming from side floor-to-ceiling windows, calm high-end editorial magazine composition."
+        return (
+            "Sunlit coastal-contemporary dining room matching creatamuebles.com aesthetic: warm architectural "
+            "microcement/plaster walls in soft warm ivory-greige, natural travertine or oak dining table edge, "
+            "pale oak floor with a woven natural sand rug, sheer beige linen curtains casting soft morning daylight, "
+            "and minimalist matte ceramic decor."
         )
-        env_9 = (
-            "Signature CREATA Muebles coastal-contemporary showroom corner (Cancún / Riviera Maya aesthetic — COMPLETELY DIFFERENT room from Photo #8): "
-            "warm textured architectural concrete/microcement wall in soft greige, polished microcement floor with a flat-woven natural sand/cream jute-wool rug, "
-            "sheer floor-length beige linen curtains casting diagonal afternoon window light bars on the floor, minimalist abstract textured beige canvas on the wall, "
-            "and a subtle side console with a matte ceramic lamp and small tropical green plant."
-        )
-        return env_8, env_9
     if any(k in s for k in ("cama", "cabecera", "buro", "buró", "recamara", "recámara", "bed", "nightstand")):
-        env_8 = (
-            "Serene luxury contemporary master bedroom with layered crisp ivory and warm taupe organic linen bedding, "
-            "fluted warm oak accent wall, travertine bedside lamp, soft diffused morning daylight and calm resort elegance."
+        return (
+            "Serene coastal-contemporary luxury master bedroom matching creatamuebles.com aesthetic: warm sand-greige "
+            "textured plaster wall, layered organic ivory and warm taupe linen bedding, natural stone/oak floor with a "
+            "cream wool rug, flowing beige linen drapes with soft natural morning sunlight, and understated ceramic lamp."
         )
-        env_9 = (
-            "Signature CREATA Muebles coastal-modern bedroom vignette (COMPLETELY DIFFERENT room from Photo #8): "
-            "smooth warm sand-colored stucco/microcement wall, natural stone-tile floor with a textured cream wool rug, "
-            "flowing beige linen drapes with crisp sunlit window shadows, minimalist monochrome beige artwork, and understated ceramic decor."
-        )
-        return env_8, env_9
     if any(k in s for k in ("mesa", "table", "credenza", "bufetera", "tv", "entretenimiento", "escritorio", "desk")):
-        env_8 = (
-            "Refined modern architectural living-dining gallery with warm limestone flooring, subtle timber ceiling slats, "
-            "curated art book and travertine sculptural bowl, soft directional natural daylight from a courtyard window."
+        return (
+            "Refined coastal-contemporary living-dining space matching creatamuebles.com aesthetic: warm light-greige "
+            "architectural microcement wall, pale oak flooring with a flat-woven cream rug, curated neutral ceramic vessel "
+            "and subtle greenery, illuminated by soft directional natural daylight through sheer linen curtains."
         )
-        env_9 = (
-            "Signature CREATA Muebles coastal-contemporary living vignette (COMPLETELY DIFFERENT room from Photo #8): "
-            "warm light-greige architectural microcement wall, pale oak floor with a plush cream bouclé/wool rug, "
-            "tall indoor bird-of-paradise plant in a stone planter, minimalist ceramic vase with dried pampas on a warm neutral surface, "
-            "and soft balanced showroom daylight."
-        )
-        return env_8, env_9
     # Default: sofá, sillón, loveseat, etc.
-    env_8 = (
-        "Bright editorial contemporary living room with warm white limewash walls, pale European oak herringbone floor, "
-        "low travertine coffee table with minimal art books, tall olive tree in a terracotta-beige planter, "
-        "and crisp morning natural light through architectural windows."
+    return (
+        "Bright coastal-contemporary living room matching creatamuebles.com aesthetic: warm light-greige architectural "
+        "microcement walls, pale oak floor topped with a textured natural sand/cream woven rug, sheer floor-length beige "
+        "linen curtains casting soft natural daylight, low travertine coffee table with minimal art book, and subtle indoor greenery."
     )
-    env_9 = (
-        "Signature CREATA Muebles coastal-contemporary lounge scene (COMPLETELY DIFFERENT room from Photo #8): "
-        "warm architectural microcement wall in light greige, smooth concrete floor topped with a woven beige-sand area rug, "
-        "soft beige linen curtains on the left casting gentle angled sunlight across the rug, minimalist textured beige wall art, "
-        "and a low dark-wood side console with a warm-glow matte ceramic table lamp and compact green foliage."
-    )
-    return env_8, env_9
 
 
 def _build_creata_web_description_local(
@@ -198,7 +174,7 @@ def _build_creata_web_description_local(
 
 
 class WebPromptService:
-    """Motor de generación de los 10 entregables del botón 🌐 Web para creatamuebles.com."""
+    """Motor de generación del paquete 🌐 Web para creatamuebles.com (8 fotos anti-alucinación + descripción)."""
 
     def get_api_key(self, custom_key: Optional[str] = None) -> str:
         from services.ai_prompt_service_v8 import ai_prompt_service_v8
@@ -217,7 +193,7 @@ class WebPromptService:
         custom_notes: str = "",
         api_key: str = "",
     ) -> str:
-        """Redacta la descripción #10 con el tono exacto de creatamuebles.com usando Gemini (con fallback local)."""
+        """Redacta la descripción web con el tono exacto de creatamuebles.com usando Gemini (con fallback local)."""
         materials_summary = " ".join(
             a.get("texture_and_material", "") for a in analyses if a.get("texture_and_material")
         ).strip()
@@ -297,7 +273,7 @@ class WebPromptService:
     ) -> Dict[str, Any]:
         """
         Analiza todas las fotos del mueble (sin importar el orden) + opcional cambio de tela/madera + SKU/medidas
-        y genera los 10 entregables exactos para `creatamuebles.com` (1080 × 1080 px).
+        y genera el paquete exacto de 8 fotos anti-alucinación para `creatamuebles.com` (1080 × 1080 px) + descripción web.
         """
         active_key = (api_key or "").strip() or ("" if api_key == "" else self.get_api_key())
         analyses = (
@@ -385,7 +361,7 @@ class WebPromptService:
             sku_tag = f" | SKU: {clean_sku}" if clean_sku else ""
             dims_clause_studio = (
                 f"EXACT 1:1 PHYSICAL PROPORTIONS ({clean_medidas}{sku_tag}): Enforce exact width-to-depth-to-height proportions "
-                "matching these measurements. Do NOT print floating numbers, text, or watermarks on studio or ambient photos."
+                "matching these measurements. Do NOT print floating numbers, text, or watermarks on Photos 1–6 or Photo 8."
             )
             dim_parts_iso = []
             if parsed_dims.get("alto"):
@@ -416,9 +392,18 @@ class WebPromptService:
 
         notes_line = f"\n- EXTRA USER NOTES: {clean_notes}" if clean_notes else ""
 
+        anti_drift_rule = (
+            "ANTI-HALLUCINATION & ZERO-DRIFT PROTOCOL (CRITICAL — ESPECIALLY FOR PHOTOS 4, 5, 6, 7, 8):\n"
+            "- ALWAYS RE-ANCHOR DIRECTLY TO THE ORIGINAL UPLOADED PHOTOS before generating EACH image. "
+            "NEVER copy, chain, or drift from your own previously generated images.\n"
+            "- FIXED 3D RIGID OBJECT LAW: Treat the furniture as ONE single immutable physical piece on a calibrated turntable. "
+            "Exact count and shape of legs, armrests, cushions, backrest curve, seams, piping, wood grain, fabric weave, and color MUST remain 100% identical from Photo 1 through Photo 8.\n"
+            "- ZERO BACK/TOP INVENTION: On rear, rear-3/4, and top views (#4, #5, #6), NEVER invent buttons, tufting, extra struts, frames, or mismatched materials not present in the uploaded photos; keep the back and top cleanly continuous with the real shell."
+        )
+
         common_header = (
             f"CREATA MUEBLES WEB STANDARD (creatamuebles.com) — {subject_name.upper()}\n"
-            f"- OUTPUT FORMAT: Exact {WEB_SIZE_LABEL}, crisp high-resolution commercial e-commerce photography.\n"
+            f"- OUTPUT SIZE (ALL PHOTOS): Exact {WEB_SIZE_LABEL} (official creatamuebles.com web square).\n"
             f"- MULTI-PHOTO SYNTHESIS ({photo_count} photo(s), ANY upload order — never assume Photo #1 is the front):\n"
             f"{ref_map_text}\n"
             f"- {material_lock_block}\n"
@@ -430,8 +415,10 @@ class WebPromptService:
             f"0% ground shadow, 0% contact shadow, 0% floor reflection, clean centered framing occupying ~82-88% of the {WEB_SIZE_LABEL} canvas with balanced white margins."
         )
 
-        env_8_desc, env_9_desc = _infer_room_pair_for_furniture(subject_name)
+        ambient_scene_desc = _infer_ambient_scene_for_furniture(subject_name)
 
+        # Orden exacto solicitado por el usuario (8 fotos a 1080×1080 px):
+        # 1. Frontal | 2. Lateral | 3. 3/4 derecha | 4. Posterior 3/4 derecha | 5. Trasera | 6. Desde arriba | 7. Isométrico | 8. Ambiente
         prompts_by_id: List[Dict[str, Any]] = [
             {
                 "num": 1,
@@ -440,48 +427,48 @@ class WebPromptService:
                 "kind": "image",
                 "prompt": (
                     f"{common_header}\n\n"
-                    f"VIEW 1 — STRAIGHT-ON FRONT VIEW (0°):\n"
-                    f"- Camera: Locked straight-on front elevation (0° horizontal rotation), natural eye-level furniture height, 85mm architectural studio lens with zero distortion.\n"
-                    f"- Subject orientation: Furniture centered symmetrically facing directly forward toward the camera.\n"
+                    f"PHOTO 1 — STRAIGHT-ON FRONT VIEW (0°):\n"
+                    f"- Camera: Locked 0° straight-on front elevation at natural furniture mid-height, 85mm undistorted studio lens.\n"
+                    f"- Subject: Furniture centered symmetrically facing directly forward toward the camera.\n"
                     f"- {white_bg_rule}"
                 ),
             },
             {
                 "num": 2,
-                "id": "tres_cuartos_derecha",
-                "title": "2. Foto 3/4 derecha (visto de frente)",
+                "id": "lateral",
+                "title": "2. Foto lateral",
                 "kind": "image",
                 "prompt": (
                     f"{common_header}\n\n"
-                    f"VIEW 2 — HERO 3/4 FRONT VIEW FACING RIGHT (VIEWING THE FURNITURE FROM THE FRONT):\n"
-                    f"- Exact orientation: Looking at the furniture from the front, rotate the piece 35°–42° so its front face and seat/front facade clearly point toward the RIGHT side of the image frame (viewer's right — matching creatamuebles.com hero product shots like Portofino silla). NEVER face left and NEVER flat front.\n"
-                    f"- Camera: Natural commercial hero height (~10° slight downward perspective), 85mm undistorted lens.\n"
+                    f"PHOTO 2 — TRUE SIDE PROFILE VIEW (90°):\n"
+                    f"- Camera: Pure 90° orthographic side profile at furniture mid-height, 85mm undistorted studio lens.\n"
+                    f"- Show exact side silhouette, backrest angle, armrest profile, seat depth, and leg stance faithfully.\n"
                     f"- {white_bg_rule}"
                 ),
             },
             {
                 "num": 3,
-                "id": "lateral",
-                "title": "3. Foto lateral",
+                "id": "tres_cuartos_derecha",
+                "title": "3. Posición 3/4 mirando a la derecha",
                 "kind": "image",
                 "prompt": (
                     f"{common_header}\n\n"
-                    f"VIEW 3 — TRUE SIDE PROFILE VIEW (90°):\n"
-                    f"- Camera: Pure 90-degree orthographic side profile at furniture mid-height, 85mm undistorted studio lens.\n"
-                    f"- Show exact side silhouette, backrest angle, armrest geometry, seat depth, and leg stance faithfully.\n"
+                    f"PHOTO 3 — HERO 3/4 FRONT VIEW FACING RIGHT (VIEWING THE FURNITURE FROM THE FRONT, 35°–42°):\n"
+                    f"- Exact orientation: Looking at the furniture from the front, rotate the piece 35°–42° so its front face and seat clearly point toward the RIGHT side of the image frame (viewer's right — matching creatamuebles.com hero shots). NEVER face left and NEVER flat front.\n"
+                    f"- Camera: Natural commercial hero height (~10° slight downward perspective), 85mm undistorted lens.\n"
                     f"- {white_bg_rule}"
                 ),
             },
             {
                 "num": 4,
                 "id": "tres_cuartos_posterior_derecha",
-                "title": "4. 3/4 posterior derecha",
+                "title": "4. Posición posterior 3/4 mirando a la derecha",
                 "kind": "image",
                 "prompt": (
                     f"{common_header}\n\n"
-                    f"VIEW 4 — REAR 3/4 VIEW FACING TOWARD THE RIGHT (135°):\n"
-                    f"- Exact orientation: Rear three-quarter perspective showing the full back/espalda AND one side profile of the furniture, angled so the piece points/orients toward the RIGHT side of the frame (viewer's right).\n"
-                    f"- Show seamless, clean rear craftsmanship, backrest joinery/upholstery seams, and exact rear leg alignment matching all reference photos.\n"
+                    f"PHOTO 4 — REAR 3/4 VIEW FACING TOWARD THE RIGHT (135°) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — ZERO DRIFT]:\n"
+                    f"- Exact orientation: Rear three-quarter perspective showing the full back/espalda AND one side profile of the furniture, angled so the piece points toward the RIGHT side of the frame (viewer's right).\n"
+                    f"- Consistency lock: Keep the EXACT same backrest height, cushion/shell seams, wood legs, fabric weave, and color from the original uploads — ZERO invented tufting, buttons, or extra frames.\n"
                     f"- {white_bg_rule}"
                 ),
             },
@@ -492,9 +479,9 @@ class WebPromptService:
                 "kind": "image",
                 "prompt": (
                     f"{common_header}\n\n"
-                    f"VIEW 5 — STRAIGHT-ON REAR / BACK VIEW (180°):\n"
-                    f"- Camera: Straight-on 180-degree rear elevation at natural furniture mid-height, 85mm undistorted lens.\n"
-                    f"- Show the complete back face of the furniture symmetrically with 100% consistent upholstery/wood joinery, seams, and leg structure.\n"
+                    f"PHOTO 5 — STRAIGHT-ON REAR / BACK VIEW (180°) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — ZERO DRIFT]:\n"
+                    f"- Camera: Straight-on 180° rear elevation at natural furniture mid-height, 85mm undistorted lens.\n"
+                    f"- Show the complete back face symmetrically with 100% consistent upholstery/wood joinery, seams, and leg alignment matching the original photos — ZERO invented details.\n"
                     f"- {white_bg_rule}"
                 ),
             },
@@ -505,9 +492,9 @@ class WebPromptService:
                 "kind": "image",
                 "prompt": (
                     f"{common_header}\n\n"
-                    f"VIEW 6 — TOP-DOWN / OVERHEAD VIEW (90° ZENITH):\n"
-                    f"- Camera: Direct 90-degree overhead top-down view centered squarely above the furniture piece, zero keystone distortion.\n"
-                    f"- Clearly show the true top footprint, seat/surface shape, armrest width, and structural symmetry.\n"
+                    f"PHOTO 6 — TOP-DOWN / OVERHEAD VIEW (90° ZENITH) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — ZERO DRIFT]:\n"
+                    f"- Camera: Direct 90° overhead top-down view centered squarely above the furniture piece, zero keystone distortion.\n"
+                    f"- Show the exact top footprint, seat/surface shape, armrest thickness, and symmetry matching the original photos.\n"
                     f"- {white_bg_rule}"
                 ),
             },
@@ -518,46 +505,31 @@ class WebPromptService:
                 "kind": "image",
                 "prompt": (
                     f"CREATA MUEBLES TECHNICAL ISOMETRIC LINE DRAWING — {subject_name.upper()} ({WEB_SIZE_LABEL})\n"
-                    f"- MULTI-PHOTO 3D GEOMETRY SYNTHESIS ({photo_count} photo(s), ANY upload order — analyze ALL uploaded photos to reconstruct EVERY structural edge, cushion, seam, slat, armrest, backrest, shelf, and leg with 100% precision):\n"
+                    f"- [RE-ANCHOR TO ALL {photo_count} ORIGINAL UPLOADED PHOTOS — ZERO DRIFT]: Analyze ALL uploaded photos (any order) to reconstruct EVERY structural edge, cushion, seam, slat, armrest, backrest, shelf, and leg with 100% CAD precision:\n"
                     f"{ref_map_text}\n"
                     f"- EXACT VISUAL STYLE (PURE BLACK-AND-WHITE VECTOR CAD ISOMETRIC ILLUSTRATION):\n"
                     f"  * 100% pure solid digital white background #FFFFFF (RGB 255,255,255).\n"
                     f"  * Crisp, clean, uniform thin solid black ink outlines (clean technical vector CAD line art, solid pure white fill inside every surface, hidden back edges removed).\n"
                     f"  * STRICTLY ZERO color, ZERO photorealistic wood/fabric textures, ZERO gray shading, ZERO gradients, ZERO hatching, ZERO floor shadows.\n"
-                    f"  * Classic 30-degree isometric 3D projection (elevated 3/4 view showing front, left side, and top simultaneously) centered cleanly with balanced white margins.\n"
+                    f"  * Classic 30° isometric 3D projection (elevated 3/4 view showing front, left side, and top simultaneously) centered cleanly with balanced white margins.\n"
                     f"- DIMENSION ARROWS & LABELS (EXACT CREATA TECHNICAL FORMAT):\n"
                     f"  * {iso_dims_text}.\n"
-                    f"  * Use thin solid black straight lines with crisp solid black triangular arrowheads at both ends (double-headed arrows) placed neatly parallel to the left vertical edge, bottom-left depth edge, and bottom-right front/width edge.\n"
+                    f"  * Thin solid black straight lines with crisp solid black triangular arrowheads at both ends (double-headed arrows) placed neatly parallel to the left vertical edge, bottom-left depth edge, and bottom-right front/width edge.\n"
                     f"  * Write ONLY plain clean black sans-serif numerals next to each arrow (NO 'cm' unit suffix, NO words like 'Alto/Ancho/Fondo', NO title header, NO divider lines, NO thumbnails, NO footer text, NO watermarks).{notes_line}"
                 ),
             },
             {
                 "num": 8,
-                "id": "ambiente_editorial",
-                "title": "8. Ambiente bonito (editorial)",
+                "id": "ambiente_web",
+                "title": "8. Ambiente",
                 "kind": "image",
                 "prompt": (
                     f"{common_header}\n\n"
-                    f"VIEW 8 — BEAUTIFUL EDITORIAL LIFESTYLE AMBIENT PHOTO ({WEB_SIZE_LABEL}):\n"
-                    f"- Place the EXACT furniture piece as the clear hero subject inside this refined architectural environment:\n"
-                    f"  {env_8_desc}\n"
-                    f"- Lighting & realism: Natural daylight, realistic soft contact shadows and ambient occlusion grounding the furniture naturally on the floor/rug, true-to-life 1:1 physical scale relative to surrounding architecture and decor.\n"
-                    f"- STRICT FIDELITY: Zero alteration to the furniture's geometry, upholstery, wood finish, or color. Clean editorial photograph with ZERO text overlays or watermarks."
-                ),
-            },
-            {
-                "num": 9,
-                "id": "ambiente_web_creata",
-                "title": "9. Ambiente estilo web CREATA (distinto al #8)",
-                "kind": "image",
-                "prompt": (
-                    f"{common_header}\n\n"
-                    f"VIEW 9 — CREATAMUEBLES.COM SIGNATURE WEB AMBIENT PHOTO ({WEB_SIZE_LABEL} — DO NOT REPEAT VIEW #8!):\n"
-                    f"- ANTI-DUPLICATION MANDATE: This scene MUST be a 100% DIFFERENT room, different wall material, different flooring, different lighting direction, different decor props, and different camera angle from View #8. NEVER reuse View #8's room or framing.\n"
-                    f"- SIGNATURE CREATAMUEBLES.COM VISUAL STYLE:\n"
-                    f"  {env_9_desc}\n"
-                    f"- Lighting & realism: Soft natural coastal sunlight casting clean realistic shadows across the woven rug and floor, faithful 1:1 scale, 100% preservation of the furniture's exact silhouette, fabric weave, wood grain, and color.\n"
-                    f"- CREATA WEB FOOTER DETAIL (matching creatamuebles.com product gallery): Subtle semi-transparent neutral pill at bottom-left reading \"IMAGEN DE CARACTER ILUSTRATIVO\" and fine legible disclaimer at bottom-right reading \"*Los colores en las fotografías pueden variar, dependiendo de la iluminación, dispositivo, y ajustes visuales de la pantalla.\""
+                    f"PHOTO 8 — CREATAMUEBLES.COM EDITORIAL LIFESTYLE AMBIENT ({WEB_SIZE_LABEL}) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — ZERO DRIFT]:\n"
+                    f"- Place the EXACT locked furniture piece as the clear hero subject inside this refined architectural environment:\n"
+                    f"  {ambient_scene_desc}\n"
+                    f"- Lighting & realism: Soft natural coastal daylight, realistic contact shadows and ambient occlusion grounding the piece naturally on the floor/rug, true 1:1 physical scale relative to surrounding architecture.\n"
+                    f"- STRICT FIDELITY: Zero alteration to the furniture's silhouette, cushion count, fabric weave, wood finish, or color. Clean editorial photograph with ZERO watermarks or distorted props."
                 ),
             },
         ]
@@ -575,33 +547,48 @@ class WebPromptService:
 
         prompts_by_id.append(
             {
-                "num": 10,
+                "num": 9,
                 "id": "descripcion_web",
-                "title": "10. Descripción web CREATA",
+                "title": "Descripción web CREATA",
                 "kind": "text",
                 "prompt": description_text,
             }
         )
 
-        # Prompt maestro unificado (intenta generar las 9 fotos independientes en 1 solo golpe + descripción lista)
-        master_image_lines = [
-            f"CREATA MUEBLES — PAQUETE WEB COMPLETO ({WEB_SIZE_LABEL}) — {subject_name.upper()}",
-            f"Adjuntos: {' · '.join(attach_slots)}",
-            "MANDATORY BATCH-FIRST EXECUTION (ALL 9 PHOTOS IN ONE SHOT): Attempt to generate ALL 9 separate, standalone, full-resolution "
-            f"{WEB_SIZE_LABEL} images (Photos 1 through 9 below) in THIS SINGLE RESPONSE right now, PLUS include Description #10. "
-            "STRICTLY NO COLLAGE, NO GRID, NO COMPOSITE SHEET — each photo MUST be an independent 1080x1080 image. "
-            "ONLY if your platform strictly caps output to 1 image per message, generate Photo 1 right now and automatically deliver "
-            "the next sequential photo each time the user replies \"foto\" until all 9 photos are completed.",
-            "================================================================",
+        # Prompt maestro COMPACTO y ANTI-ALUCINACIÓN (1 solo bloque de ADN bloqueado + shotlist concisa 1→8)
+        # Evita repetir encabezados 8 veces (reduce ~65% el ruido de contexto) y fuerza re-anclaje directo a
+        # las fotos originales antes de cada toma 4–8 para eliminar la alucinación a partir de la 4ª foto.
+        master_lines = [
+            f"CREATA MUEBLES WEB BATCH — EXACTLY 8 STANDALONE PHOTOS ({WEB_SIZE_LABEL}) — {subject_name.upper()}",
+            f"Attached inputs: {' · '.join(attach_slots)}",
+            "",
+            "EXECUTION MODE (ALL 8 PHOTOS IN ONE SHOT):",
+            f"- Generate ALL 8 separate, standalone, full-resolution {WEB_SIZE_LABEL} images (Photos 1 through 8 in exact order below) in THIS SINGLE RESPONSE.",
+            "- STRICTLY NO COLLAGE, NO GRID, NO CONTACT SHEET — every photo MUST be its own clean 1080 x 1080 px image.",
+            "- ONLY if your platform enforces a hard limit of 1 image per reply, output Photo 1 now and continue sequentially when the user replies \"foto\" until Photo 8 is finished.",
+            "",
+            "1) LOCKED 3D PRODUCT DNA (SINGLE SOURCE OF TRUTH — DO NOT ALTER):",
+            f"- Multi-photo reference map ({photo_count} photo(s), ANY upload order — never assume Photo #1 is the front):",
+            f"{ref_map_text}",
+            f"- {material_lock_block}",
+            f"- {dims_clause_studio}{notes_line}",
+            "",
+            f"2) {anti_drift_rule}",
+            "",
+            "3) SHARED STUDIO RULE FOR PHOTOS 1–6:",
+            f"- Exact {WEB_SIZE_LABEL}, solid pure digital white background #FFFFFF (RGB 255,255,255), 0% ground shadow, 0% contact shadow, 0% reflection, 85mm undistorted lens, centered occupying ~82–88% of canvas.",
+            "",
+            "4) EXACT 8-PHOTO SHOTLIST (GENERATE IN THIS EXACT ORDER 1 → 8):",
+            "PHOTO 1 — FRONTAL (0°): Straight-on 0° front elevation, centered symmetrically facing camera. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
+            "PHOTO 2 — LATERAL (90°): Pure 90° orthographic side profile showing exact backrest angle, armrest depth, seat depth, and leg stance. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
+            "PHOTO 3 — POSICIÓN 3/4 MIRANDO A LA DERECHA (35°–42°): Looking from the front, rotate piece 35°–42° so front face points toward viewer's RIGHT (never left, never flat front), ~10° slight downward hero angle. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
+            "PHOTO 4 — POSICIÓN POSTERIOR 3/4 MIRANDO A LA DERECHA (135°) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Rear 3/4 view showing full back + side profile angled toward viewer's RIGHT. Keep exact original shell/back/legs/seams with ZERO invented tufting or extra parts. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
+            "PHOTO 5 — TRASERA (180°) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Straight-on 180° symmetrical back view with 100% consistent continuous back finish, seams, and leg alignment. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
+            "PHOTO 6 — DESDE ARRIBA (90° ZENITH) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Direct 90° overhead top-down view centered squarely above the piece, zero keystone distortion, exact top footprint. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
+            f"PHOTO 7 — ISOMÉTRICO TÉCNICO B/N CAD (30° ISOMETRIC) [RE-ANCHOR TO ALL {photo_count} ORIGINAL PHOTOS — 0% DRIFT]: Pure black-and-white vector CAD technical line drawing on solid #FFFFFF (1080 x 1080 px). Crisp uniform thin black outlines, solid white interior fills, hidden back lines removed. STRICTLY ZERO color, ZERO wood/fabric textures, ZERO gray shading, ZERO gradients, ZERO shadows. Dimension arrows: {iso_dims_text}. Use thin solid black straight lines with solid black triangular double-headed arrowheads and plain clean black sans-serif numerals ONLY (NO 'cm', NO words, NO title, NO footer).",
+            f"PHOTO 8 — AMBIENTE EDITORIAL CREATAMUEBLES.COM ({WEB_SIZE_LABEL}) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Place the EXACT locked furniture piece (0% geometry/material/color change) as hero subject in: {ambient_scene_desc} Realistic natural coastal daylight and floor contact shadows, true 1:1 scale, ZERO watermarks.",
         ]
-        for item in prompts_by_id[:9]:
-            master_image_lines.append(f"\n### {item['title'].upper()}\n{item['prompt']}\n")
-        master_image_lines.append(
-            "================================================================\n"
-            "### 10. DESCRIPCIÓN WEB LISTA PARA CREATAMUEBLES.COM:\n"
-            f"{description_text}"
-        )
-        master_prompt = "\n".join(master_image_lines).strip()
+        master_prompt = "\n".join(master_lines).strip()
 
         gc.collect()
 

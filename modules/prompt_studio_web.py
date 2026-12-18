@@ -5,17 +5,16 @@ Incluye:
   * Barra de 1 sola línea con SKU / Mueble / Medidas (autocompletado desde Google Sheets).
   * Subida múltiple de fotos del mueble en cualquier orden (clic o arrastrar/soltar) +
     a un lado selector opcional de cambio de tela y/o madera (subida local o catálogo Drive diferido).
-  * Los 10 entregables exactos:
+  * Los 8 prompts de fotos exactos en 1 solo golpe anti-alucinación (1080 × 1080 px) + descripción web:
       1. Frontal (#FFFFFF 1080×1080)
-      2. 3/4 derecha visto de frente (#FFFFFF 1080×1080)
-      3. Lateral (#FFFFFF 1080×1080)
-      4. 3/4 posterior derecha (#FFFFFF 1080×1080)
+      2. Lateral (#FFFFFF 1080×1080)
+      3. Posición 3/4 mirando a la derecha (#FFFFFF 1080×1080)
+      4. Posición posterior 3/4 mirando a la derecha (#FFFFFF 1080×1080)
       5. Trasera (#FFFFFF 1080×1080)
       6. Desde arriba (#FFFFFF 1080×1080)
-      7. Isométrico estilo creatamuebles.com con cotas (analizando todas las fotos)
-      8. Ambiente bonito editorial (1080×1080)
-      9. Ambiente estilo web creatamuebles.com (sin repetir el #8)
-     10. Descripción del mueble lista para publicar en creatamuebles.com
+      7. Isométrico técnico CAD blanco y negro con cotas (analizando todas las fotos)
+      8. Ambiente lifestyle estilo creatamuebles.com (1080×1080)
+      + Descripción del mueble lista para publicar en creatamuebles.com
   * Bajo consumo de RAM para Render Free (512 MB), celular y PC escritorio.
 """
 
@@ -386,7 +385,7 @@ section[data-testid="stFileUploaderDropzone"] {
             b_gen, b_clr = st.columns([1.65, 0.75], gap="small")
             with b_gen:
                 go_clicked = st.button(
-                    "🌐 Generar Web (10)",
+                    "🌐 Generar Web (8 fotos)",
                     type="primary",
                     use_container_width=True,
                     key=f"web_btn_go_{ck}",
@@ -463,13 +462,13 @@ section[data-testid="stFileUploaderDropzone"] {
                 items = res.get("items") or []
                 photo_items = [it for it in items if it.get("kind") == "image"]
 
-                t_all, t_desc, t_one = st.tabs(["📦 Todo (1–10)", "📝 10. Descripción", "🔢 Fotos (1–9)"])
+                t_all, t_desc, t_one = st.tabs(["📦 Todo (8 fotos)", "📝 Descripción", "🔢 Fotos (1–8)"])
 
                 with t_all:
                     m_txt = res.get("master_prompt", "")
                     render_copy_button(
                         m_txt,
-                        label="📋 Copiar todo (1–10)",
+                        label="📋 Copiar todo (8 fotos)",
                         key=f"web_cp_all_{ck}_{gen_id}",
                         extra_link_url="https://accounts.google.com/AccountChooser?continue=https://gemini.google.com/app",
                         extra_link_label="♊ Gemini",
@@ -512,7 +511,7 @@ section[data-testid="stFileUploaderDropzone"] {
                         cur_txt = cur_item.get("prompt", "")
                         render_copy_button(
                             cur_txt,
-                            label=f"📋 Copiar ({cur_item['num']}/9)",
+                            label=f"📋 Copiar ({cur_item['num']}/8)",
                             key=f"web_cp_one_{cur_item['id']}_{ck}_{gen_id}",
                             extra_link_url="https://accounts.google.com/AccountChooser?continue=https://aistudio.google.com/",
                             extra_link_label="⚡ AI Studio",

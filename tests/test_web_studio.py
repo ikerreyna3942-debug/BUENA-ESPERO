@@ -31,7 +31,7 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
             ("portofino_lateral.png", _make_png((148, 108, 78))),
         ]
 
-    def test_generates_all_10_web_items_at_1080x1080_with_strict_original_lock(self) -> None:
+    def test_generates_all_8_web_photos_in_exact_order_at_1080x1080_with_anti_drift(self) -> None:
         res = self.svc.build_web_pack(
             self.photos,
             sku_code="BARSILPORPAGC",
@@ -40,8 +40,21 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
             api_key="",
         )
         self.assertEqual(WEB_TARGET_PX, 1080)
-        self.assertEqual(len(res["items"]), 10)
-        self.assertEqual([it["num"] for it in res["items"]], list(range(1, 11)))
+        self.assertEqual(len(res["items"]), 9)  # 8 photos + 1 web description
+        self.assertEqual(
+            [it["id"] for it in res["items"]],
+            [
+                "frontal",
+                "lateral",
+                "tres_cuartos_derecha",
+                "tres_cuartos_posterior_derecha",
+                "trasera",
+                "superior",
+                "isometrico",
+                "ambiente_web",
+                "descripcion_web",
+            ],
+        )
 
         by_num = {it["num"]: it["prompt"] for it in res["items"]}
 
@@ -51,31 +64,48 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
             self.assertIn("#FFFFFF", by_num[n])
             self.assertIn("STRICT ORIGINAL PRESERVATION", by_num[n])
 
-        # 2: 3/4 mirando a la derecha viendo el mueble de frente
-        self.assertIn("FACING RIGHT", by_num[2])
-        self.assertIn("viewer's right", by_num[2])
-        # 4: 3/4 posterior mirando a la derecha
+        # Orden exacto: 1 frontal, 2 lateral, 3 3/4 derecha, 4 posterior 3/4 derecha, 5 trasera, 6 arriba
+        self.assertIn("STRAIGHT-ON FRONT VIEW", by_num[1])
+        self.assertIn("TRUE SIDE PROFILE VIEW", by_num[2])
+        self.assertIn("FACING RIGHT", by_num[3])
+        self.assertIn("viewer's right", by_num[3])
         self.assertIn("REAR 3/4 VIEW FACING TOWARD THE RIGHT", by_num[4])
-        # 5: trasera y 6: arriba
         self.assertIn("REAR / BACK VIEW", by_num[5])
         self.assertIn("TOP-DOWN / OVERHEAD VIEW", by_num[6])
 
         # 7: Isométrico técnico blanco y negro (línea vector CAD, 3 flechas dobles negras, solo números sin 'cm')
         self.assertIn("TECHNICAL ISOMETRIC LINE DRAWING", by_num[7])
         self.assertIn("PURE BLACK-AND-WHITE VECTOR CAD ISOMETRIC ILLUSTRATION", by_num[7])
-        self.assertIn("analyze ALL uploaded photos", by_num[7])
+        self.assertIn("Analyze ALL uploaded photos", by_num[7])
         self.assertIn('labeled ONLY "90"', by_num[7])
         self.assertIn('labeled ONLY "53"', by_num[7])
         self.assertIn('labeled ONLY "59"', by_num[7])
         self.assertIn("NO 'cm' unit suffix", by_num[7])
 
-        # 8 y 9: dos ambientes DISTINTOS (no repetidos) y #9 estilo creatamuebles.com
+        # 8: Ambiente estilo creatamuebles.com a 1080x1080
         self.assertIn("EDITORIAL LIFESTYLE AMBIENT", by_num[8])
-        self.assertIn("DO NOT REPEAT VIEW #8", by_num[9])
-        self.assertIn("IMAGEN DE CARACTER ILUSTRATIVO", by_num[9])
-        self.assertNotEqual(by_num[8], by_num[9])
+        self.assertIn("1080 x 1080 px", by_num[8])
 
-        # 10: Descripción web estilo CREATA con SKU y medidas
+        # Prompt maestro compacto anti-alucinación: las 8 fotos en orden exacto + re-anclaje en fotos 4–8
+        mp = res["master_prompt"]
+        self.assertIn("ALL 8 PHOTOS IN ONE SHOT", mp)
+        self.assertIn("ANTI-HALLUCINATION & ZERO-DRIFT PROTOCOL", mp)
+        self.assertIn("1080 x 1080 px", mp)
+        positions = [
+            mp.index("PHOTO 1 — FRONTAL"),
+            mp.index("PHOTO 2 — LATERAL"),
+            mp.index("PHOTO 3 — POSICIÓN 3/4 MIRANDO A LA DERECHA"),
+            mp.index("PHOTO 4 — POSICIÓN POSTERIOR 3/4 MIRANDO A LA DERECHA"),
+            mp.index("PHOTO 5 — TRASERA"),
+            mp.index("PHOTO 6 — DESDE ARRIBA"),
+            mp.index("PHOTO 7 — ISOMÉTRICO"),
+            mp.index("PHOTO 8 — AMBIENTE"),
+        ]
+        self.assertEqual(positions, sorted(positions))
+        # Compacto (sin repetir common_header 8 veces)
+        self.assertLess(len(mp), 6500)
+
+        # Descripción web estilo CREATA con SKU y medidas
         desc = res["description_web"]
         self.assertIn("Portofino silla parota gloss cotton", desc)
         self.assertIn("59x53x90 cm", desc)
