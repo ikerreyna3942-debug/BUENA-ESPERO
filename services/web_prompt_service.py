@@ -583,12 +583,15 @@ class WebPromptService:
             }
         )
 
-        # Prompt maestro unificado (para generar las 9 fotos en secuencia o lote + descripción lista)
+        # Prompt maestro unificado (intenta generar las 9 fotos independientes en 1 solo golpe + descripción lista)
         master_image_lines = [
             f"CREATA MUEBLES — PAQUETE WEB COMPLETO ({WEB_SIZE_LABEL}) — {subject_name.upper()}",
             f"Adjuntos: {' · '.join(attach_slots)}",
-            "REGLA DE ENTREGA: Genera las 9 imágenes INDEPENDIENTES y separadas (PROHIBIDO collage o cuadrícula). "
-            "Si la plataforma solo permite 1 imagen por turno, genera la Foto 1 y entrega la siguiente cada vez que el usuario escriba \"foto\".",
+            "MANDATORY BATCH-FIRST EXECUTION (ALL 9 PHOTOS IN ONE SHOT): Attempt to generate ALL 9 separate, standalone, full-resolution "
+            f"{WEB_SIZE_LABEL} images (Photos 1 through 9 below) in THIS SINGLE RESPONSE right now, PLUS include Description #10. "
+            "STRICTLY NO COLLAGE, NO GRID, NO COMPOSITE SHEET — each photo MUST be an independent 1080x1080 image. "
+            "ONLY if your platform strictly caps output to 1 image per message, generate Photo 1 right now and automatically deliver "
+            "the next sequential photo each time the user replies \"foto\" until all 9 photos are completed.",
             "================================================================",
         ]
         for item in prompts_by_id[:9]:

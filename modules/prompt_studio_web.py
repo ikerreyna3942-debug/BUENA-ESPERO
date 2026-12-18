@@ -452,7 +452,41 @@ section[data-testid="stFileUploaderDropzone"] {
                 items = res.get("items") or []
                 photo_items = [it for it in items if it.get("kind") == "image"]
 
-                t_one, t_desc, t_all = st.tabs(["🔢 Fotos (1–9)", "📝 10. Descripción", "📦 Todo (1–10)"])
+                t_all, t_desc, t_one = st.tabs(["📦 Todo (1–10)", "📝 10. Descripción", "🔢 Fotos (1–9)"])
+
+                with t_all:
+                    m_txt = res.get("master_prompt", "")
+                    render_copy_button(
+                        m_txt,
+                        label="📋 Copiar todo (1–10)",
+                        key=f"web_cp_all_{ck}_{gen_id}",
+                        extra_link_url="https://accounts.google.com/AccountChooser?continue=https://gemini.google.com/app",
+                        extra_link_label="♊ Gemini",
+                    )
+                    st.text_area(
+                        "Paquete Completo",
+                        m_txt,
+                        height=280,
+                        key=f"web_out_all_{ck}_{gen_id}",
+                        label_visibility="collapsed",
+                    )
+
+                with t_desc:
+                    d_txt = res.get("description_web", "")
+                    render_copy_button(
+                        d_txt,
+                        label="📋 Copiar descripción",
+                        key=f"web_cp_desc_{ck}_{gen_id}",
+                        extra_link_url="https://creatamuebles.com/",
+                        extra_link_label="🌐 creatamuebles.com",
+                    )
+                    st.text_area(
+                        "Descripción Web",
+                        d_txt,
+                        height=220,
+                        key=f"web_out_desc_{ck}_{gen_id}",
+                        label_visibility="collapsed",
+                    )
 
                 with t_one:
                     if photo_items:
@@ -479,37 +513,3 @@ section[data-testid="stFileUploaderDropzone"] {
                             key=f"web_out_one_{cur_item['id']}_{ck}_{gen_id}",
                             label_visibility="collapsed",
                         )
-
-                with t_desc:
-                    d_txt = res.get("description_web", "")
-                    render_copy_button(
-                        d_txt,
-                        label="📋 Copiar descripción",
-                        key=f"web_cp_desc_{ck}_{gen_id}",
-                        extra_link_url="https://creatamuebles.com/",
-                        extra_link_label="🌐 creatamuebles.com",
-                    )
-                    st.text_area(
-                        "Descripción Web",
-                        d_txt,
-                        height=220,
-                        key=f"web_out_desc_{ck}_{gen_id}",
-                        label_visibility="collapsed",
-                    )
-
-                with t_all:
-                    m_txt = res.get("master_prompt", "")
-                    render_copy_button(
-                        m_txt,
-                        label="📋 Copiar todo (1–10)",
-                        key=f"web_cp_all_{ck}_{gen_id}",
-                        extra_link_url="https://accounts.google.com/AccountChooser?continue=https://gemini.google.com/app",
-                        extra_link_label="♊ Gemini",
-                    )
-                    st.text_area(
-                        "Paquete Completo",
-                        m_txt,
-                        height=280,
-                        key=f"web_out_all_{ck}_{gen_id}",
-                        label_visibility="collapsed",
-                    )
