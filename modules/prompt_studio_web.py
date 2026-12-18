@@ -404,20 +404,31 @@ section[data-testid="stFileUploaderDropzone"] {
                 else:
                     eff_tipo = tipo_mueble
                     eff_medidas = medidas_final
-                    if sku_code and not eff_medidas:
+                    sku_info = sku.get("data_loaded") if isinstance(sku.get("data_loaded"), dict) else None
+                    if sku_code and (not eff_medidas or not sku_info):
                         from services.sheets_service import sheets_service
-                        sku_info = sheets_service.get_furniture_by_sku(sku_code, force_refresh=True)
-                        if sku_info:
-                            eff_medidas = (sku_info.get("medidas") or "").strip()
+                        fetched = sheets_service.get_furniture_by_sku(sku_code, force_refresh=True)
+                        if fetched:
+                            sku_info = fetched
+                            if not eff_medidas:
+                                eff_medidas = (fetched.get("medidas") or "").strip()
                             if not eff_tipo:
-                                eff_tipo = (sku_info.get("tipo_mueble") or sku_info.get("nombre") or "").strip()
+                                eff_tipo = (fetched.get("tipo_mueble") or fetched.get("nombre") or "").strip()
+                    sku_frente = (sku_info.get("frente") or "").strip() if sku_info else ""
+                    sku_fondo = (sku_info.get("fondo") or "").strip() if sku_info else ""
+                    sku_alto = (sku_info.get("alto") or "").strip() if sku_info else ""
+                    sku_diam = (sku_info.get("diametro") or "").strip() if sku_info else ""
                     photos_pairs = [(nm, raw) for nm, raw, _badge in all_photos_triples]
-                    with st.spinner(f"Analizando {len(photos_pairs)} foto(s) para Web 1080×1080..."):
+                    with st.spinner(f"Analizando {len(photos_pairs)} foto(s) para Página 1080×1080..."):
                         res = web_prompt_service.build_web_pack(
                             photos_pairs,
                             sku_code=sku_code,
                             tipo_mueble=eff_tipo,
                             medidas_texto=eff_medidas,
+                            ancho=sku_frente,
+                            fondo=sku_fondo,
+                            alto=sku_alto,
+                            diametro=sku_diam,
                             fabric_label=fabric_label,
                             fabric_filename=fabric_name,
                             fabric_bytes=fabric_bytes,
@@ -462,7 +473,7 @@ section[data-testid="stFileUploaderDropzone"] {
                 items = res.get("items") or []
                 photo_items = [it for it in items if it.get("kind") == "image"]
 
-                t_all, t_desc, t_one = st.tabs(["📦 Todo (8 fotos)", "📝 Descripción", "🔢 Fotos (1–8)"])
+                t_all, t_iso, t_desc, t_one = st.tabs(["📦 Todo (8 fotos)", "📐 Isométrico", "📝 Descripción", "🔢 Fotos (1–8)"])
 
                 with t_all:
                     m_txt = res.get("master_prompt", "")
@@ -478,6 +489,23 @@ section[data-testid="stFileUploaderDropzone"] {
                         m_txt,
                         height=280,
                         key=f"web_out_all_{ck}_{gen_id}",
+                        label_visibility="collapsed",
+                    )
+
+                with t_iso:
+                    iso_txt = res.get("isometric_prompt", "")
+                    render_copy_button(
+                        iso_txt,
+                        label="📋 Copiar Isométrico",
+                        key=f"web_cp_iso_{ck}_{gen_id}",
+                        extra_link_url="https://accounts.google.com/AccountChooser?continue=https://gemini.google.com/app",
+                        extra_link_label="♊ Gemini",
+                    )
+                    st.text_area(
+                        "Prompt Isométrico",
+                        iso_txt,
+                        height=280,
+                        key=f"web_out_iso_{ck}_{gen_id}",
                         label_visibility="collapsed",
                     )
 

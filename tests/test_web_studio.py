@@ -73,14 +73,16 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
         self.assertIn("REAR / BACK VIEW", by_num[5])
         self.assertIn("TOP-DOWN / OVERHEAD VIEW", by_num[6])
 
-        # 7: Isométrico técnico blanco y negro (línea vector CAD, 3 flechas dobles negras, solo números sin 'cm')
-        self.assertIn("TECHNICAL ISOMETRIC LINE DRAWING", by_num[7])
-        self.assertIn("PURE BLACK-AND-WHITE VECTOR CAD ISOMETRIC ILLUSTRATION", by_num[7])
-        self.assertIn("Analyze ALL uploaded photos", by_num[7])
-        self.assertIn('labeled ONLY "90"', by_num[7])
-        self.assertIn('labeled ONLY "53"', by_num[7])
-        self.assertIn('labeled ONLY "59"', by_num[7])
-        self.assertIn("NO 'cm' unit suffix", by_num[7])
+        # 7: Isométrico exacto (PROMPT ISOMÉTRICO 1: 2080x2080, 25% arriba, 30% lados, flechas 2 puntas, medidas dinámicas)
+        self.assertIn("*Tamaño: 2080x2080", by_num[7])
+        self.assertIn("*Fondo: Blanco", by_num[7])
+        self.assertIn("25% hacia arriba", by_num[7])
+        self.assertIn("espacio a cada lado de 30%", by_num[7])
+        self.assertIn("No colocar más de 3 medidas", by_num[7])
+        self.assertIn("Ancho: 59", by_num[7])
+        self.assertIn("Fondo: 53", by_num[7])
+        self.assertIn("Altura: 90", by_num[7])
+        self.assertEqual(by_num[7], res["isometric_prompt"])
 
         # 8: Ambiente estilo creatamuebles.com a 1080x1080
         self.assertIn("EDITORIAL LIFESTYLE AMBIENT", by_num[8])
@@ -103,7 +105,7 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
         ]
         self.assertEqual(positions, sorted(positions))
         # Compacto (sin repetir common_header 8 veces)
-        self.assertLess(len(mp), 6500)
+        self.assertLess(len(mp), 7000)
 
         # Descripción web estilo CREATA con SKU y medidas
         desc = res["description_web"]
@@ -144,7 +146,7 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
         self.assertFalse(res["has_measurements"])
         self.assertNotIn("SKU:", res["description_web"])
         self.assertNotIn("Medidas:", res["description_web"])
-        self.assertIn("ZERO invented numbers", res["items"][6]["prompt"])
+        self.assertIn("Sin medidas capturadas", res["items"][6]["prompt"])
 
     def test_main_wiring_packaging_and_zero_credentials(self) -> None:
         main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")

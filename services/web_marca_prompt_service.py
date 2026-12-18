@@ -25,6 +25,7 @@ from services.video_prompt_service import (
     _CANONICAL_ROLE_PRIORITY,
     video_prompt_service,
 )
+from services.web_prompt_service import build_isometric_prompt_v1
 
 
 WEB_MARCA_SIZES: Dict[str, str] = {
@@ -410,6 +411,10 @@ class WebMarcaPromptService:
         sku_code: str = "",
         tipo_mueble: str = "",
         medidas_texto: str = "",
+        ancho: str = "",
+        fondo: str = "",
+        alto: str = "",
+        diametro: str = "",
         fabric_label: str = "",
         fabric_filename: str = "",
         fabric_bytes: Optional[bytes] = None,
@@ -744,6 +749,14 @@ class WebMarcaPromptService:
             f"{ambiente_prompt}"
         )
 
+        isometric_prompt = build_isometric_prompt_v1(
+            medidas_texto=clean_medidas,
+            ancho=ancho,
+            fondo=fondo,
+            alto=alto,
+            diametro=diametro,
+        )
+
         gc.collect()
 
         used_ai_any = any(bool(a.get("used_ai")) for a in analyses)
@@ -759,6 +772,7 @@ class WebMarcaPromptService:
             "size_spec": size_spec,
             "portada_prompt": portada_prompt,
             "ambiente_prompt": ambiente_prompt,
+            "isometric_prompt": isometric_prompt,
             "english_prompt": english_prompt,
             "combo_prompt": combo_prompt,
             "photo_analyses": analyses,

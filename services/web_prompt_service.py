@@ -57,34 +57,164 @@ WEB_ITEMS_SPEC: List[Tuple[int, str, str]] = [
 ]
 
 
-def _parse_dimensions_cm(medidas_texto: str) -> Dict[str, str]:
-    """Extrae ancho/frente, fondo/profundidad y alto en cm desde texto libre (ej. '59x53x90', '59 cm frente x 53 cm fondo x 90 cm alto')."""
+def _clean_dim_value(val: Any) -> str:
+    raw = str(val or "").strip()
+    if not raw or raw.upper() in {"N/A", "NA", "NONE", "N/D", "-", "0"}:
+        return ""
+    m = re.search(r"\d+(?:[.,]\d+)?", raw)
+    return m.group(0).replace(",", ".") if m else ""
+
+
+def _parse_dimensions_cm(
+    medidas_texto: str,
+    *,
+    ancho: str = "",
+    fondo: str = "",
+    alto: str = "",
+    diametro: str = "",
+) -> Dict[str, str]:
+    """Extrae ancho/frente, fondo/profundidad y alto en cm desde campos de Sheets o texto libre (máximo 3 medidas)."""
+    out: Dict[str, str] = {}
+    c_ancho = _clean_dim_value(ancho)
+    c_fondo = _clean_dim_value(fondo)
+    c_alto = _clean_dim_value(alto)
+    c_diam = _clean_dim_value(diametro)
+    if c_diam and not c_ancho:
+        c_ancho = c_diam
+    if c_diam and not c_fondo:
+        c_fondo = c_diam
+    if c_ancho:
+        out["ancho"] = c_ancho
+    if c_fondo:
+        out["fondo"] = c_fondo
+    if c_alto:
+        out["alto"] = c_alto
+
     txt = (medidas_texto or "").strip()
     if not txt:
-        return {}
-    out: Dict[str, str] = {}
+        return out
 
-    patterns = {
+    # Remover "piso al asiento" para no confundir ni exceder las 3 medidas oficiales
+    txt_clean = re.sub(
+        r"(?:x\s*)?\d+(?:[.,]\d+)?\s*(?:cm|mm|m)?\s*piso\s+al\s+asiento",
+        "",
+        txt,
+        flags=re.IGNORECASE,
+    )
+
+    # 1) Patrón etiqueta-antes-del-número (ej. "Ancho: 400", "Fondo: 40.8", "Altura: 55")
+    label_first = {
         "ancho": r"(?:ancho|frente|largo|width)\s*[:=]?\s*(\d+(?:[.,]\d+)?)",
         "fondo": r"(?:fondo|profundidad|prof|depth)\s*[:=]?\s*(\d+(?:[.,]\d+)?)",
-        "alto": r"(?:alto|altura|height)\s*[:=]?\s*(\d+(?:[.,]\d+)?)",
+        "alto": r"(?:altura|alto|height)\s*[:=]?\s*(\d+(?:[.,]\d+)?)",
     }
-    for key, pat in patterns.items():
-        m = re.search(pat, txt, flags=re.IGNORECASE)
-        if m:
-            out[key] = m.group(1).replace(",", ".")
+    for key, pat in label_first.items():
+        if key not in out:
+            m = re.search(pat, txt_clean, flags=re.IGNORECASE)
+            if m:
+                out[key] = m.group(1).replace(",", ".")
 
-    if len(out) < 3:
-        nums = re.findall(r"\d+(?:[.,]\d+)?", txt)
+    # 2) Patrón número-antes-de-la-etiqueta (ej. "73 cm frente x 79 cm fondo x 80 cm alto")
+    num_first = {
+        "ancho": r"(\d+(?:[.,]\d+)?)\s*(?:cm|mm|m)?\s*(?:de\s+)?(?:frente|ancho|largo|width)\b",
+        "fondo": r"(\d+(?:[.,]\d+)?)\s*(?:cm|mm|m)?\s*(?:de\s+)?(?:fondo|profundidad|prof|depth)\b",
+        "alto": r"(\d+(?:[.,]\d+)?)\s*(?:cm|mm|m)?\s*(?:de\s+)?(?:altura|alto|height)\b",
+    }
+    for key, pat in num_first.items():
+        if key not in out:
+            m = re.search(pat, txt_clean, flags=re.IGNORECASE)
+            if m:
+                out[key] = m.group(1).replace(",", ".")
+
+    # 3) Diámetro (ej. "D. 120 cm" o "Diámetro: 120")
+    if "ancho" not in out or "fondo" not in out:
+        m_diam = re.search(r"(?:di[aá]metro|diam|d\.)\s*[:=]?\s*(\d+(?:[.,]\d+)?)", txt_clean, flags=re.IGNORECASE)
+        if m_diam:
+            dv = m_diam.group(1).replace(",", ".")
+            out.setdefault("ancho", dv)
+            out.setdefault("fondo", dv)
+
+    # 4) Fallback posicional únicamente si no hubo ninguna etiqueta explícita (ej. "59x53x90 cm")
+    if not out:
+        nums = re.findall(r"\d+(?:[.,]\d+)?", txt_clean)
         if len(nums) >= 3:
-            out.setdefault("ancho", nums[0].replace(",", "."))
-            out.setdefault("fondo", nums[1].replace(",", "."))
-            out.setdefault("alto", nums[2].replace(",", "."))
+            out["ancho"] = nums[0].replace(",", ".")
+            out["fondo"] = nums[1].replace(",", ".")
+            out["alto"] = nums[2].replace(",", ".")
         elif len(nums) == 2:
-            out.setdefault("ancho", nums[0].replace(",", "."))
-            out.setdefault("alto", nums[1].replace(",", "."))
+            out["ancho"] = nums[0].replace(",", ".")
+            out["alto"] = nums[1].replace(",", ".")
+        elif len(nums) == 1:
+            out["ancho"] = nums[0].replace(",", ".")
 
     return out
+
+
+def build_isometric_prompt_v1(
+    *,
+    medidas_texto: str = "",
+    ancho: str = "",
+    fondo: str = "",
+    alto: str = "",
+    diametro: str = "",
+) -> str:
+    """Genera el PROMPT ISOMÉTRICO 1 exacto con medidas automáticas (Ancho, Fondo, Altura — máximo 3 medidas)."""
+    dims = _parse_dimensions_cm(
+        medidas_texto,
+        ancho=ancho,
+        fondo=fondo,
+        alto=alto,
+        diametro=diametro,
+    )
+    medidas_lines: List[str] = []
+    if dims.get("ancho"):
+        medidas_lines.append(f"Ancho: {dims['ancho']}")
+    if dims.get("fondo"):
+        medidas_lines.append(f"Fondo: {dims['fondo']}")
+    if dims.get("alto"):
+        medidas_lines.append(f"Altura: {dims['alto']}")
+
+    medidas_block = (
+        "\n".join(medidas_lines)
+        if medidas_lines
+        else "(Sin medidas capturadas — no inventar números ni flechas)"
+    )
+
+    return (
+        "Imagen cargada (fotos del producto):\n"
+        "*Categoría de muebles para interior y exterior\n"
+        "*Son productos autorizados por proveedores\n\n"
+        "Creaciones de la Imagen:\n"
+        "*Tamaño: 2080x2080\n"
+        "*Fondo: Blanco\n\n"
+        "Instrucciones para crear del dibujo:\n"
+        "*Imágenes ilustrativas de técnicas isométricas, puramente lineales y minimalistas (sin sombras ni texturas)\n"
+        "*Posición:\n"
+        "*Vista:\n"
+        "*Perspectiva: la toma debe de ser desde arriba debe de ser 25% hacia arriba\n"
+        "*No generar o crear: No color\n"
+        "*Posición: Centrado y con un espacio a cada lado de 30%\n\n"
+        "Instrucciones de las medidas:\n"
+        "*Altura: Al costado del mueble (siempre al lado izquierdo)\n"
+        "*Fondo: Al costado (por la parte de abajo izquierda)\n"
+        "*Ancho: Al enfrente del mueble (siempre por la parte de abajo)\n"
+        "*No generes o coloques: No colocar más de 3 medidas (únicamente las que te pido)\n\n"
+        "Instrucciones de los números:\n"
+        "*Tamaño: -90% Menor al tamaño total del dibujo\n"
+        "*Posición en las flechas: centrados en las flechas a un costado, arriba o abajo según sea la medida\n"
+        "*Posición general: que empiece desde la izquierda a derecha (horizontal)\n"
+        "*Color: Negro 1% más negro\n"
+        "*Separación: 10 puntos de separación a las flechas\n"
+        "*No generes o coloques: Números en medio de las líneas, Texto, Letras\n\n"
+        "Instrucciones de las flechas:\n"
+        "*Tamaño: desde donde inicia hasta donde acaba el dibujo\n"
+        "*Color: Negro\n"
+        "*Diseño: de 2 puntas, en el inicio y final (Flecha) sin líneas, mismo grosor que el dibujo\n"
+        "*Posición: 5 puntos de separación al dibujo\n"
+        "*Dirección: Paralelo al dibujo según sea la medida\n\n"
+        "Medidas a colocar:\n"
+        f"{medidas_block}"
+    )
 
 
 def _infer_ambient_scene_for_furniture(subject_name: str) -> str:
@@ -261,6 +391,10 @@ class WebPromptService:
         sku_code: str = "",
         tipo_mueble: str = "",
         medidas_texto: str = "",
+        ancho: str = "",
+        fondo: str = "",
+        alto: str = "",
+        diametro: str = "",
         fabric_label: str = "",
         fabric_filename: str = "",
         fabric_bytes: Optional[bytes] = None,
@@ -356,38 +490,47 @@ class WebPromptService:
         material_lock_block = "\n- ".join(material_clauses)
 
         # Cláusula de SKU y medidas (solo si se proporcionaron)
-        parsed_dims = _parse_dimensions_cm(clean_medidas)
-        if clean_medidas:
+        parsed_dims = _parse_dimensions_cm(
+            clean_medidas,
+            ancho=ancho,
+            fondo=fondo,
+            alto=alto,
+            diametro=diametro,
+        )
+        isometric_prompt = build_isometric_prompt_v1(
+            medidas_texto=clean_medidas,
+            ancho=ancho,
+            fondo=fondo,
+            alto=alto,
+            diametro=diametro,
+        )
+        iso_measures_inline_parts: List[str] = []
+        if parsed_dims.get("ancho"):
+            iso_measures_inline_parts.append(f"Ancho: {parsed_dims['ancho']}")
+        if parsed_dims.get("fondo"):
+            iso_measures_inline_parts.append(f"Fondo: {parsed_dims['fondo']}")
+        if parsed_dims.get("alto"):
+            iso_measures_inline_parts.append(f"Altura: {parsed_dims['alto']}")
+        iso_measures_inline = (
+            " | ".join(iso_measures_inline_parts)
+            if iso_measures_inline_parts
+            else "Sin medidas capturadas — no inventar números ni flechas"
+        )
+
+        if clean_medidas or iso_measures_inline_parts:
+            dims_display = clean_medidas or " x ".join(iso_measures_inline_parts)
             sku_tag = f" | SKU: {clean_sku}" if clean_sku else ""
             dims_clause_studio = (
-                f"EXACT 1:1 PHYSICAL PROPORTIONS ({clean_medidas}{sku_tag}): Enforce exact width-to-depth-to-height proportions "
+                f"EXACT 1:1 PHYSICAL PROPORTIONS ({dims_display}{sku_tag}): Enforce exact width-to-depth-to-height proportions "
                 "matching these measurements. Do NOT print floating numbers, text, or watermarks on Photos 1–6 or Photo 8."
-            )
-            dim_parts_iso = []
-            if parsed_dims.get("alto"):
-                dim_parts_iso.append(f"Left vertical double-headed arrow labeled ONLY \"{parsed_dims['alto']}\"")
-            if parsed_dims.get("fondo"):
-                dim_parts_iso.append(f"Bottom-left diagonal depth double-headed arrow labeled ONLY \"{parsed_dims['fondo']}\"")
-            if parsed_dims.get("ancho"):
-                dim_parts_iso.append(f"Bottom-right diagonal width/length double-headed arrow labeled ONLY \"{parsed_dims['ancho']}\"")
-            iso_dims_text = (
-                "; ".join(dim_parts_iso)
-                if dim_parts_iso
-                else f"3 thin double-headed black arrows labeled with plain numeric-only values from ({clean_medidas})"
             )
         elif clean_sku:
             dims_clause_studio = (
                 f"PRODUCT SKU: {clean_sku} (preserve exact visual proportions from the reference photos; do NOT display SKU text on photos)."
             )
-            iso_dims_text = (
-                f"No numerical dimensions were provided for SKU {clean_sku} — draw ONLY the clean black-and-white isometric line art with ZERO invented numbers or dimension arrows."
-            )
         else:
             dims_clause_studio = (
                 "Preserve 100% of the exact visual proportions from the reference photos (no custom measurements specified; do NOT invent numbers)."
-            )
-            iso_dims_text = (
-                "No numerical dimensions were provided — draw ONLY the clean black-and-white isometric line art with ZERO invented numbers or dimension arrows."
             )
 
         notes_line = f"\n- EXTRA USER NOTES: {clean_notes}" if clean_notes else ""
@@ -417,7 +560,7 @@ class WebPromptService:
 
         ambient_scene_desc = _infer_ambient_scene_for_furniture(subject_name)
 
-        # Orden exacto solicitado por el usuario (8 fotos a 1080×1080 px):
+        # Orden exacto solicitado por el usuario (8 fotos a 1080×1080 px + Isométrico PROMPT ISOMÉTRICO 1):
         # 1. Frontal | 2. Lateral | 3. 3/4 derecha | 4. Posterior 3/4 derecha | 5. Trasera | 6. Desde arriba | 7. Isométrico | 8. Ambiente
         prompts_by_id: List[Dict[str, Any]] = [
             {
@@ -503,20 +646,7 @@ class WebPromptService:
                 "id": "isometrico",
                 "title": "7. Isométrico con medidas",
                 "kind": "image",
-                "prompt": (
-                    f"CREATA MUEBLES TECHNICAL ISOMETRIC LINE DRAWING — {subject_name.upper()} ({WEB_SIZE_LABEL})\n"
-                    f"- [RE-ANCHOR TO ALL {photo_count} ORIGINAL UPLOADED PHOTOS — ZERO DRIFT]: Analyze ALL uploaded photos (any order) to reconstruct EVERY structural edge, cushion, seam, slat, armrest, backrest, shelf, and leg with 100% CAD precision:\n"
-                    f"{ref_map_text}\n"
-                    f"- EXACT VISUAL STYLE (PURE BLACK-AND-WHITE VECTOR CAD ISOMETRIC ILLUSTRATION):\n"
-                    f"  * 100% pure solid digital white background #FFFFFF (RGB 255,255,255).\n"
-                    f"  * Crisp, clean, uniform thin solid black ink outlines (clean technical vector CAD line art, solid pure white fill inside every surface, hidden back edges removed).\n"
-                    f"  * STRICTLY ZERO color, ZERO photorealistic wood/fabric textures, ZERO gray shading, ZERO gradients, ZERO hatching, ZERO floor shadows.\n"
-                    f"  * Classic 30° isometric 3D projection (elevated 3/4 view showing front, left side, and top simultaneously) centered cleanly with balanced white margins.\n"
-                    f"- DIMENSION ARROWS & LABELS (EXACT CREATA TECHNICAL FORMAT):\n"
-                    f"  * {iso_dims_text}.\n"
-                    f"  * Thin solid black straight lines with crisp solid black triangular arrowheads at both ends (double-headed arrows) placed neatly parallel to the left vertical edge, bottom-left depth edge, and bottom-right front/width edge.\n"
-                    f"  * Write ONLY plain clean black sans-serif numerals next to each arrow (NO 'cm' unit suffix, NO words like 'Alto/Ancho/Fondo', NO title header, NO divider lines, NO thumbnails, NO footer text, NO watermarks).{notes_line}"
-                ),
+                "prompt": isometric_prompt,
             },
             {
                 "num": 8,
@@ -564,7 +694,7 @@ class WebPromptService:
             "",
             "EXECUTION MODE (ALL 8 PHOTOS IN ONE SHOT):",
             f"- Generate ALL 8 separate, standalone, full-resolution {WEB_SIZE_LABEL} images (Photos 1 through 8 in exact order below) in THIS SINGLE RESPONSE.",
-            "- STRICTLY NO COLLAGE, NO GRID, NO CONTACT SHEET — every photo MUST be its own clean 1080 x 1080 px image.",
+            "- STRICTLY NO COLLAGE, NO GRID, NO CONTACT SHEET — every photo MUST be its own clean 1080 x 1080 px image (except Photo 7 Isometric 2080x2080 if requested standalone).",
             "- ONLY if your platform enforces a hard limit of 1 image per reply, output Photo 1 now and continue sequentially when the user replies \"foto\" until Photo 8 is finished.",
             "",
             "1) LOCKED 3D PRODUCT DNA (SINGLE SOURCE OF TRUTH — DO NOT ALTER):",
@@ -585,7 +715,7 @@ class WebPromptService:
             "PHOTO 4 — POSICIÓN POSTERIOR 3/4 MIRANDO A LA DERECHA (135°) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Rear 3/4 view showing full back + side profile angled toward viewer's RIGHT. Keep exact original shell/back/legs/seams with ZERO invented tufting or extra parts. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
             "PHOTO 5 — TRASERA (180°) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Straight-on 180° symmetrical back view with 100% consistent continuous back finish, seams, and leg alignment. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
             "PHOTO 6 — DESDE ARRIBA (90° ZENITH) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Direct 90° overhead top-down view centered squarely above the piece, zero keystone distortion, exact top footprint. Pure #FFFFFF, 0% shadows, 1080 x 1080 px.",
-            f"PHOTO 7 — ISOMÉTRICO TÉCNICO B/N CAD (30° ISOMETRIC) [RE-ANCHOR TO ALL {photo_count} ORIGINAL PHOTOS — 0% DRIFT]: Pure black-and-white vector CAD technical line drawing on solid #FFFFFF (1080 x 1080 px). Crisp uniform thin black outlines, solid white interior fills, hidden back lines removed. STRICTLY ZERO color, ZERO wood/fabric textures, ZERO gray shading, ZERO gradients, ZERO shadows. Dimension arrows: {iso_dims_text}. Use thin solid black straight lines with solid black triangular double-headed arrowheads and plain clean black sans-serif numerals ONLY (NO 'cm', NO words, NO title, NO footer).",
+            f"PHOTO 7 — ISOMÉTRICO (PROMPT ISOMÉTRICO 1) [RE-ANCHOR TO ALL {photo_count} ORIGINAL PHOTOS — 0% DRIFT]: Tamaño 2080x2080, fondo blanco puro. Dibujo técnico isométrico puramente lineal y minimalista (sin sombras, sin texturas, NO color), perspectiva 25% desde arriba, centrado con 30% de espacio a cada lado. Flechas negras de 2 puntas (mismo grosor que el dibujo, sin líneas extra, a 5 puntos de separación paralelas al dibujo, desde inicio hasta final del dibujo). Medidas (MÁXIMO 3, únicamente las pedidas): Altura siempre al costado izquierdo, Fondo abajo izquierda, Ancho abajo enfrente. Números horizontales de izquierda a derecha, tamaño -90% menor al dibujo, color negro 1% más negro, centrados en las flechas a 10 puntos de separación (NO números en medio de líneas, NO texto, NO letras). Medidas a colocar: {iso_measures_inline}.",
             f"PHOTO 8 — AMBIENTE EDITORIAL CREATAMUEBLES.COM ({WEB_SIZE_LABEL}) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Place the EXACT locked furniture piece (0% geometry/material/color change) as hero subject in: {ambient_scene_desc} Realistic natural coastal daylight and floor contact shadows, true 1:1 scale, ZERO watermarks.",
         ]
         master_prompt = "\n".join(master_lines).strip()
@@ -596,13 +726,14 @@ class WebPromptService:
         return {
             "items": prompts_by_id,
             "master_prompt": master_prompt,
+            "isometric_prompt": isometric_prompt,
             "description_web": description_text,
             "photo_analyses": analyses,
             "photo_count": photo_count,
             "subject_name": subject_name,
             "sku_code": clean_sku,
             "medidas_texto": clean_medidas,
-            "has_measurements": bool(clean_medidas),
+            "has_measurements": bool(clean_medidas or iso_measures_inline_parts),
             "has_fabric_change": has_fabric,
             "has_wood_change": has_wood,
             "target_size": WEB_SIZE_LABEL,

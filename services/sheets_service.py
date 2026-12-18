@@ -2944,15 +2944,22 @@ class SheetsService:
 
                         tipo_final = tipo if tipo else cat
 
+                        _na_vals = {"N/A", "NONE", "0", "N/D", "-", "NA"}
+                        frente_clean = "" if frente.upper() in _na_vals else frente
+                        fondo_clean = "" if fondo.upper() in _na_vals else fondo
+                        alto_clean = "" if alto.upper() in _na_vals else alto
+                        diam_clean = "" if diam.upper() in _na_vals else diam
+                        piso_clean = "" if piso.upper() in _na_vals else piso
+
                         medidas_parts = []
-                        if diam and diam.upper() not in ["N/A", "NONE", "0", "N/D", "-"]:
-                            medidas_parts.append(f"D. {diam} cm")
+                        if diam_clean:
+                            medidas_parts.append(f"D. {diam_clean} cm")
                         else:
-                            if frente: medidas_parts.append(f"{frente} cm frente")
-                            if fondo: medidas_parts.append(f"{fondo} cm fondo")
-                        if alto: medidas_parts.append(f"{alto} cm alto")
-                        if piso and piso.upper() not in ["N/A", "NONE", "0", "-"]:
-                            medidas_parts.append(f"{piso} cm piso al asiento")
+                            if frente_clean: medidas_parts.append(f"{frente_clean} cm frente")
+                            if fondo_clean: medidas_parts.append(f"{fondo_clean} cm fondo")
+                        if alto_clean: medidas_parts.append(f"{alto_clean} cm alto")
+                        if piso_clean:
+                            medidas_parts.append(f"{piso_clean} cm piso al asiento")
                         medidas_str = " x ".join(medidas_parts) if medidas_parts else ""
 
                         foto_mueble = str(r[26]).strip() if len(r) > 26 and r[26] else ""
@@ -2965,6 +2972,10 @@ class SheetsService:
                             "nombre": nombre,
                             "tipo_mueble": tipo_final,
                             "medidas": medidas_str,
+                            "frente": frente_clean,
+                            "fondo": fondo_clean,
+                            "alto": alto_clean,
+                            "diametro": diam_clean,
                             "foto_mueble_nom": foto_mueble,
                             "foto_tela_nom": foto_tela,
                             "foto_madera_nom": foto_madera,

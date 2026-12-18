@@ -96,6 +96,15 @@ class TestWebMarcaPromptServiceAndUI(unittest.TestCase):
         self.assertIn("FOTO 2 · AMBIENTE HOVER", cb)
         self.assertIn("0% DERIVA", cb)
 
+        # Isométrico (PROMPT ISOMÉTRICO 1 con medidas exactas de SKAPIBELHUM desde DATOS GENERAL)
+        iso = res["isometric_prompt"]
+        self.assertIn("*Tamaño: 2080x2080", iso)
+        self.assertIn("*Fondo: Blanco", iso)
+        self.assertIn("25% hacia arriba", iso)
+        self.assertIn("Ancho: 73", iso)
+        self.assertIn("Fondo: 79", iso)
+        self.assertIn("Altura: 80", iso)
+
     def test_outdoor_brand_uses_prompt_5_and_prompt_8_terraza(self) -> None:
         res = self.svc.build_brand_web_prompts(
             self.photos[:1],
