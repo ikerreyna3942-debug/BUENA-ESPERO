@@ -60,13 +60,14 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
         self.assertIn("REAR / BACK VIEW", by_num[5])
         self.assertIn("TOP-DOWN / OVERHEAD VIEW", by_num[6])
 
-        # 7: Isométrico CREATA con todas las fotos y medidas exactas del SKU
-        self.assertIn("CREATAMUEBLES.COM PHOTOGRAPHIC ISOMETRIC", by_num[7])
-        self.assertIn("ALL 3 uploaded reference photos", by_num[7])
-        self.assertIn("Height (Alto): 90 cm", by_num[7])
-        self.assertIn("Width (Ancho/Frente): 59 cm", by_num[7])
-        self.assertIn("Depth (Fondo): 53 cm", by_num[7])
-        self.assertIn("IMPORTANTE: Considera estas medidas en tu espacio ANTES de realizar tu compra.", by_num[7])
+        # 7: Isométrico técnico blanco y negro (línea vector CAD, 3 flechas dobles negras, solo números sin 'cm')
+        self.assertIn("TECHNICAL ISOMETRIC LINE DRAWING", by_num[7])
+        self.assertIn("PURE BLACK-AND-WHITE VECTOR CAD ISOMETRIC ILLUSTRATION", by_num[7])
+        self.assertIn("analyze ALL uploaded photos", by_num[7])
+        self.assertIn('labeled ONLY "90"', by_num[7])
+        self.assertIn('labeled ONLY "53"', by_num[7])
+        self.assertIn('labeled ONLY "59"', by_num[7])
+        self.assertIn("NO 'cm' unit suffix", by_num[7])
 
         # 8 y 9: dos ambientes DISTINTOS (no repetidos) y #9 estilo creatamuebles.com
         self.assertIn("EDITORIAL LIFESTYLE AMBIENT", by_num[8])
@@ -113,7 +114,7 @@ class TestWebPromptServiceAndUI(unittest.TestCase):
         self.assertFalse(res["has_measurements"])
         self.assertNotIn("SKU:", res["description_web"])
         self.assertNotIn("Medidas:", res["description_web"])
-        self.assertIn("without inventing false numbers", res["items"][6]["prompt"])
+        self.assertIn("ZERO invented numbers", res["items"][6]["prompt"])
 
     def test_main_wiring_packaging_and_zero_credentials(self) -> None:
         main_src = (REPO_ROOT / "main.py").read_text(encoding="utf-8")

@@ -389,26 +389,30 @@ class WebPromptService:
             )
             dim_parts_iso = []
             if parsed_dims.get("alto"):
-                dim_parts_iso.append(f"Height (Alto): {parsed_dims['alto']} cm")
-            if parsed_dims.get("ancho"):
-                dim_parts_iso.append(f"Width (Ancho/Frente): {parsed_dims['ancho']} cm")
+                dim_parts_iso.append(f"Left vertical double-headed arrow labeled ONLY \"{parsed_dims['alto']}\"")
             if parsed_dims.get("fondo"):
-                dim_parts_iso.append(f"Depth (Fondo): {parsed_dims['fondo']} cm")
+                dim_parts_iso.append(f"Bottom-left diagonal depth double-headed arrow labeled ONLY \"{parsed_dims['fondo']}\"")
+            if parsed_dims.get("ancho"):
+                dim_parts_iso.append(f"Bottom-right diagonal width/length double-headed arrow labeled ONLY \"{parsed_dims['ancho']}\"")
             iso_dims_text = (
-                ", ".join(dim_parts_iso)
+                "; ".join(dim_parts_iso)
                 if dim_parts_iso
-                else f"Exact dimensions: {clean_medidas}"
+                else f"3 thin double-headed black arrows labeled with plain numeric-only values from ({clean_medidas})"
             )
         elif clean_sku:
             dims_clause_studio = (
                 f"PRODUCT SKU: {clean_sku} (preserve exact visual proportions from the reference photos; do NOT display SKU text on photos)."
             )
-            iso_dims_text = f"Preserve exact visual proportions for SKU {clean_sku} (do NOT invent numerical cm values if not provided)."
+            iso_dims_text = (
+                f"No numerical dimensions were provided for SKU {clean_sku} — draw ONLY the clean black-and-white isometric line art with ZERO invented numbers or dimension arrows."
+            )
         else:
             dims_clause_studio = (
                 "Preserve 100% of the exact visual proportions from the reference photos (no custom measurements specified; do NOT invent numbers)."
             )
-            iso_dims_text = "No numerical cm measurements were provided — show clean architectural dimension lines without inventing false numbers."
+            iso_dims_text = (
+                "No numerical dimensions were provided — draw ONLY the clean black-and-white isometric line art with ZERO invented numbers or dimension arrows."
+            )
 
         notes_line = f"\n- EXTRA USER NOTES: {clean_notes}" if clean_notes else ""
 
@@ -513,15 +517,18 @@ class WebPromptService:
                 "title": "7. Isométrico con medidas",
                 "kind": "image",
                 "prompt": (
-                    f"{common_header}\n\n"
-                    f"VIEW 7 — CREATAMUEBLES.COM PHOTOGRAPHIC ISOMETRIC DIMENSION SHEET ({WEB_SIZE_LABEL}):\n"
-                    f"- Synthesize ALL {photo_count} uploaded reference photos to ensure 100% accurate 3D proportions and details.\n"
-                    f"- EXACT CREATA WEB LAYOUT ON PURE WHITE #FFFFFF BACKGROUND:\n"
-                    f"  1. Top center: Clean minimalist black sans-serif uppercase title: \"{subject_name.upper()}\".\n"
-                    f"  2. Center hero: High-resolution photorealistic 3/4 isometric photograph of the EXACT furniture piece (NOT a wireframe sketch — real photographic render matching exact wood/fabric/geometry) floating cleanly on pure white #FFFFFF with 0% shadows.\n"
-                    f"  3. Dimension callout lines: Crisp ultra-thin 1px solid black architectural lines parallel to the height, width, and depth axes labeled cleanly in black sans-serif: {iso_dims_text}.\n"
-                    f"  4. Lower divider: One clean thin horizontal black line across the bottom fifth of the canvas.\n"
-                    f"  5. Bottom strip: On the bottom-left, a small clean front/rear thumbnail photograph of the SAME piece; on the bottom-right, clean black sans-serif text reading exactly: \"IMPORTANTE: Considera estas medidas en tu espacio ANTES de realizar tu compra.\""
+                    f"CREATA MUEBLES TECHNICAL ISOMETRIC LINE DRAWING — {subject_name.upper()} ({WEB_SIZE_LABEL})\n"
+                    f"- MULTI-PHOTO 3D GEOMETRY SYNTHESIS ({photo_count} photo(s), ANY upload order — analyze ALL uploaded photos to reconstruct EVERY structural edge, cushion, seam, slat, armrest, backrest, shelf, and leg with 100% precision):\n"
+                    f"{ref_map_text}\n"
+                    f"- EXACT VISUAL STYLE (PURE BLACK-AND-WHITE VECTOR CAD ISOMETRIC ILLUSTRATION):\n"
+                    f"  * 100% pure solid digital white background #FFFFFF (RGB 255,255,255).\n"
+                    f"  * Crisp, clean, uniform thin solid black ink outlines (clean technical vector CAD line art, solid pure white fill inside every surface, hidden back edges removed).\n"
+                    f"  * STRICTLY ZERO color, ZERO photorealistic wood/fabric textures, ZERO gray shading, ZERO gradients, ZERO hatching, ZERO floor shadows.\n"
+                    f"  * Classic 30-degree isometric 3D projection (elevated 3/4 view showing front, left side, and top simultaneously) centered cleanly with balanced white margins.\n"
+                    f"- DIMENSION ARROWS & LABELS (EXACT CREATA TECHNICAL FORMAT):\n"
+                    f"  * {iso_dims_text}.\n"
+                    f"  * Use thin solid black straight lines with crisp solid black triangular arrowheads at both ends (double-headed arrows) placed neatly parallel to the left vertical edge, bottom-left depth edge, and bottom-right front/width edge.\n"
+                    f"  * Write ONLY plain clean black sans-serif numerals next to each arrow (NO 'cm' unit suffix, NO words like 'Alto/Ancho/Fondo', NO title header, NO divider lines, NO thumbnails, NO footer text, NO watermarks).{notes_line}"
                 ),
             },
             {
