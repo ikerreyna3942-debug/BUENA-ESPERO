@@ -706,9 +706,19 @@ def main():
 
     def _on_version_change() -> None:
         st.session_state["video360_active"] = False
+        st.session_state["web_mode_active"] = False
 
     def _toggle_video360_mode() -> None:
-        st.session_state["video360_active"] = not bool(st.session_state.get("video360_active", False))
+        new_val = not bool(st.session_state.get("video360_active", False))
+        st.session_state["video360_active"] = new_val
+        if new_val:
+            st.session_state["web_mode_active"] = False
+
+    def _toggle_web_mode() -> None:
+        new_val = not bool(st.session_state.get("web_mode_active", False))
+        st.session_state["web_mode_active"] = new_val
+        if new_val:
+            st.session_state["video360_active"] = False
 
     _APP_OPTIONS = ("🤖 Prompts + IA", "📦 Alta de Odoo", "🚀 Alta de Fotos")
     pending_app = st.session_state.pop("_pending_active_app", None)
@@ -717,7 +727,7 @@ def main():
     if st.session_state.get("unified_active_app") not in _APP_OPTIONS:
         st.session_state["unified_active_app"] = "🤖 Prompts + IA"
 
-    c_app, c_ver, c_links = st.columns([1.05, 1.38, 2.57], vertical_alignment="center")
+    c_app, c_ver, c_links = st.columns([0.98, 1.65, 2.37], vertical_alignment="center")
     with c_app:
         active_app = st.selectbox(
             "App:",
@@ -730,7 +740,7 @@ def main():
             _valid_versions = ["🍌 V9 · NB3", "V1"]
             if st.session_state.get("sidebar_version") not in _valid_versions:
                 st.session_state["sidebar_version"] = "🍌 V9 · NB3"
-            c_v_sel, c_v_vid = st.columns([1.0, 0.95], gap="small", vertical_alignment="center")
+            c_v_sel, c_v_vid, c_v_web = st.columns([0.95, 0.95, 0.72], gap="small", vertical_alignment="center")
             with c_v_sel:
                 ver_raw = st.selectbox(
                     "Versión:",
@@ -748,6 +758,15 @@ def main():
                     use_container_width=True,
                     key="btn_video_360_mode",
                     on_click=_toggle_video360_mode,
+                )
+            with c_v_web:
+                is_web_active = bool(st.session_state.get("web_mode_active", False))
+                st.button(
+                    "🌐 Web",
+                    type="primary" if is_web_active else "secondary",
+                    use_container_width=True,
+                    key="btn_web_mode",
+                    on_click=_toggle_web_mode,
                 )
             version = "V9" if "V9" in ver_raw else "V1"
         else:
@@ -786,6 +805,14 @@ def main():
         release_drag_only_uploader_guard()
         from modules.alta_fotos_hub import render_alta_fotos_hub
         render_alta_fotos_hub()
+        return
+
+    if st.session_state.get("web_mode_active", False):
+        set_run_context("studio_web")
+        from modules.ui_helpers import release_drag_only_uploader_guard
+        release_drag_only_uploader_guard()
+        from modules.prompt_studio_web import render_prompt_studio_web
+        render_prompt_studio_web()
         return
 
     if st.session_state.get("video360_active", False):

@@ -171,10 +171,11 @@ class TestRule1CleanSingleLineUI(unittest.TestCase):
         self.assertIn('section[data-testid="stSidebar"]', src)
         self.assertIn('header[data-testid="stHeader"]', src)
         self.assertIn("display: none !important;", src)
-        self.assertIn("st.columns([1.05, 1.38, 2.57]", src)
+        self.assertIn("st.columns([0.98, 1.65, 2.37]", src)
         self.assertIn("st.selectbox(", src)
         self.assertIn('["🍌 V9 · NB3", "V1"]', src)
         self.assertIn("🎬 Video 360°", src)
+        self.assertIn("🌐 Web", src)
         # Defensive stale session fallback to V9 (versión por defecto)
         self.assertIn('st.session_state["sidebar_version"] = "🍌 V9 · NB3"', src)
 
