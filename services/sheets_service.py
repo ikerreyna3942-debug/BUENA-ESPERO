@@ -276,16 +276,30 @@ def _candidate_credential_paths(filename: str) -> List[Path]:
     paths.append(Path(__file__).resolve().parent.parent / filename)
     # Respaldo silencioso de solo lectura desde Google Drive de escritorio local en Windows (sin guardar llaves en el repo)
     if os.name == "nt" and filename == "credentials.json":
-        for drv in ("G:", "I:", "H:"):
+        rel_creds = (
+            r"PROYECTOS FINALES\COTIZACIONES\CREDENCIALES Y CONEXIONES\cuenta_servicio_1_proyecto-1.json",
+            r"PROYECTOS FINALES\PAGINA WEB\CONEXIONES\APP COTIZACIÓN\cuenta_servicio_1_proyecto-1.json",
+            r"PROYECTOS FINALES\PAGINA WEB\CONEXIONES\APP PROMOCIÓN\cuenta_servicio_1_proyecto-1.json",
+            r"PROYECTOS FINALES\LPPT\CONEXIONES\APP COTIZACIÓN\cuenta_servicio_1_proyecto-1.json",
+            r"PROYECTOS FINALES\LPPT\CONEXIONES\APP PROMOCIÓN\cuenta_servicio_1_proyecto-1.json",
+            r"PROYECTOS FINALES\S MUEBLERIA\CONFIGURACIÓN\CREDENCIALES Y CONEXIONES\cuenta_servicio_1_proyecto-1.json",
+            r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\cuenta_servicio_1_proyecto-1.json",
+            r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-76d1ddc3a8e7.json",
+            r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-3f9680fa0977.json",
+            r"PROYECTOS FINALES\CREDENCIALES\pagina-web-antigrabity-93310dbd393c.json",
+            r"PROYECTOS FINALES\PRESENTACION_DISENO\credenciales\service_account.json",
+        )
+        base_roots: List[Path] = []
+        for drv in ("G:", "I:", "H:", "D:", "E:", "F:"):
             for root_dir in ("Mi unidad", "My Drive"):
-                for rel_cred in (
-                    r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\cuenta_servicio_1_proyecto-1.json",
-                    r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-76d1ddc3a8e7.json",
-                    r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-3f9680fa0977.json",
-                    r"PROYECTOS FINALES\CREDENCIALES\pagina-web-antigrabity-93310dbd393c.json",
-                    r"PROYECTOS FINALES\PRESENTACION_DISENO\credenciales\service_account.json",
-                ):
-                    paths.append(Path(f"{drv}\\{root_dir}\\{rel_cred}"))
+                base_roots.append(Path(f"{drv}\\{root_dir}"))
+        home_dir = Path.home()
+        for local_drive in ("Mi unidad", "My Drive", "Google Drive"):
+            base_roots.append(home_dir / local_drive)
+
+        for br in base_roots:
+            for rel_cred in rel_creds:
+                paths.append(br / rel_cred)
     return paths
 
 
