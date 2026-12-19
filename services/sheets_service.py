@@ -277,14 +277,15 @@ def _candidate_credential_paths(filename: str) -> List[Path]:
     # Respaldo silencioso de solo lectura desde Google Drive de escritorio local en Windows (sin guardar llaves en el repo)
     if os.name == "nt" and filename == "credentials.json":
         for drv in ("G:", "I:", "H:"):
-            for rel_cred in (
-                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\cuenta_servicio_1_proyecto-1.json",
-                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-76d1ddc3a8e7.json",
-                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-3f9680fa0977.json",
-                r"Mi unidad\PROYECTOS FINALES\CREDENCIALES\pagina-web-antigrabity-93310dbd393c.json",
-                r"Mi unidad\PROYECTOS FINALES\PRESENTACION_DISENO\credenciales\service_account.json",
-            ):
-                paths.append(Path(f"{drv}\\{rel_cred}"))
+            for root_dir in ("Mi unidad", "My Drive"):
+                for rel_cred in (
+                    r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\cuenta_servicio_1_proyecto-1.json",
+                    r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-76d1ddc3a8e7.json",
+                    r"PROYECTOS FINALES\CREDENCIALES\01_GOOGLE_CLOUD_Y_WORKSPACE\01_CONEXION_BASE\antigravity-integracion-3f9680fa0977.json",
+                    r"PROYECTOS FINALES\CREDENCIALES\pagina-web-antigrabity-93310dbd393c.json",
+                    r"PROYECTOS FINALES\PRESENTACION_DISENO\credenciales\service_account.json",
+                ):
+                    paths.append(Path(f"{drv}\\{root_dir}\\{rel_cred}"))
     return paths
 
 
@@ -854,6 +855,8 @@ class SheetsService:
 
         if sa_candidates and service_account is not None:
             fallback_conn = None
+            best_drive_conn = None
+            best_sheets_conn = None
             last_sa_exc: Optional[Exception] = None
             need_probe = len(sa_candidates) > 1
             for cred_dict in sa_candidates:
@@ -865,8 +868,9 @@ class SheetsService:
                         )
                         drive_client = self._build_client("drive", "v3", sa_creds)
                         sheets_client = self._build_client("sheets", "v4", sa_creds)
+                    conn_tuple = (email, sa_creds, sheets_client, drive_client)
                     if fallback_conn is None:
-                        fallback_conn = (email, sa_creds, sheets_client, drive_client)
+                        fallback_conn = conn_tuple
                     if not need_probe:
                         self.client_email = email
                         self._active_creds = sa_creds
@@ -874,7 +878,10 @@ class SheetsService:
                         self.drive_service = drive_client
                         self.connection_status = f"Conectado SA ({self.client_email})"
                         return
-                    # Verificar que esta cuenta de servicio realmente pueda LISTAR archivos dentro de TELAS
+
+                    # Verificar acceso real a Drive (TELAS) y a Google Sheets (BASE DE DATOS GENERALES)
+                    drive_ok = False
+                    sheets_ok = False
                     try:
                         probe_res = drive_client.files().list(
                             q=f"'{TELAS_DRIVE_ID}' in parents and trashed = false",
@@ -883,22 +890,40 @@ class SheetsService:
                             supportsAllDrives=True,
                             includeItemsFromAllDrives=True,
                         ).execute()
-                        if not (probe_res or {}).get("files"):
-                            continue
+                        drive_ok = bool((probe_res or {}).get("files"))
+                    except Exception:
+                        drive_ok = False
+
+                    try:
+                        sh_probe = sheets_client.spreadsheets().get(
+                            spreadsheetId=self.spreadsheet_id,
+                            fields="spreadsheetId",
+                        ).execute()
+                        sheets_ok = bool((sh_probe or {}).get("spreadsheetId"))
+                    except Exception:
+                        sheets_ok = False
+
+                    if drive_ok and best_drive_conn is None:
+                        best_drive_conn = conn_tuple
+                    if sheets_ok and best_sheets_conn is None:
+                        best_sheets_conn = conn_tuple
+
+                    if drive_ok and sheets_ok:
                         self.client_email = email
                         self._active_creds = sa_creds
                         self.service = sheets_client
                         self.drive_service = drive_client
                         self.connection_status = f"Conectado SA ({self.client_email})"
                         return
-                    except Exception:
-                        continue
                 except Exception as e:
                     last_sa_exc = e
                     continue
 
-            if fallback_conn is not None:
-                email, sa_creds, sheets_client, drive_client = fallback_conn
+            if best_sheets_conn is not None or best_drive_conn is not None or fallback_conn is not None:
+                chosen_sheets = best_sheets_conn or best_drive_conn or fallback_conn
+                chosen_drive = best_drive_conn or best_sheets_conn or fallback_conn
+                email, sa_creds, sheets_client, _ = chosen_sheets
+                _, _, _, drive_client = chosen_drive
                 self.client_email = email
                 self._active_creds = sa_creds
                 self.service = sheets_client

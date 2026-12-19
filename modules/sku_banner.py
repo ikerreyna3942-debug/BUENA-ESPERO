@@ -28,6 +28,7 @@ def render_sku_autofill_bar(version_key: str, inline_header: bool = False):
     last_searched = st.session_state.get(k_last_searched, "")
     had_loaded = st.session_state.get(k_loaded) is not None
 
+    sku_error_hint = ""
     if not sku_clean:
         if had_loaded:
             st.session_state[k_tipo] = ""
@@ -44,12 +45,17 @@ def render_sku_autofill_bar(version_key: str, inline_header: bool = False):
             st.session_state[k_tipo] = info.get("tipo_mueble", "")
             st.session_state[k_medidas] = info.get("medidas", "")
         else:
-            if getattr(sheets_service, "service", None) is not None:
+            has_sku_catalog = bool(getattr(sheets_service, "_sku_catalog_cache", None))
+            if getattr(sheets_service, "service", None) is not None and has_sku_catalog:
                 st.session_state[k_last_searched] = sku_clean
+            else:
+                sku_error_hint = "⚠️ Sin acceso a Google Sheets en este equipo (usa https://buena-espero.onrender.com/ o conecta Google Drive G:\\)."
             if had_loaded:
                 st.session_state[k_tipo] = ""
                 st.session_state[k_medidas] = ""
             st.session_state[k_loaded] = None
+    elif len(sku_clean) >= 3 and not had_loaded and not bool(getattr(sheets_service, "_sku_catalog_cache", None)):
+        sku_error_hint = "⚠️ Sin acceso a Google Sheets en este equipo (usa https://buena-espero.onrender.com/ o conecta Google Drive G:\\)."
 
     with c_tipo:
         tipo_in = st.text_input(
@@ -65,6 +71,9 @@ def render_sku_autofill_bar(version_key: str, inline_header: bool = False):
             key=k_medidas,
             label_visibility="collapsed",
         )
+
+    if sku_error_hint and not (med_in or "").strip():
+        st.caption(sku_error_hint)
 
     return {
         "sku": sku_val.strip() if sku_val else "",
