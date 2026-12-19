@@ -90,11 +90,16 @@ class TestWebMarcaPromptServiceAndUI(unittest.TestCase):
         self.assertIn("RGB 242, 239, 234", en)
         self.assertIn("20% OFF", en)
 
-        # Combo 1 + 2 con anti-deriva
+        # Combo 1 + 2 + 3 (todas las fotos de golpe con anti-deriva)
         cb = res["combo_prompt"]
+        self.assertIn("TODAS LAS FOTOS DE GOLPE (3 IMÁGENES INDEPENDIENTES", cb)
         self.assertIn("FOTO 1 · PORTADA", cb)
         self.assertIn("FOTO 2 · AMBIENTE HOVER", cb)
+        self.assertIn("FOTO 3 · ISOMÉTRICO CON MEDIDAS", cb)
         self.assertIn("0% DERIVA", cb)
+        self.assertIn("Ancho: 73", cb)
+        self.assertIn("Fondo: 79", cb)
+        self.assertIn("Altura: 80", cb)
 
         # Isométrico (PROMPT ISOMÉTRICO 1 con medidas exactas de SKAPIBELHUM desde DATOS GENERAL)
         iso = res["isometric_prompt"]
@@ -104,6 +109,25 @@ class TestWebMarcaPromptServiceAndUI(unittest.TestCase):
         self.assertIn("Ancho: 73", iso)
         self.assertIn("Fondo: 79", iso)
         self.assertIn("Altura: 80", iso)
+
+    def test_creata_muebles_line_uses_pure_white_zero_shadows(self) -> None:
+        res = self.svc.build_brand_web_prompts(
+            self.photos[:1],
+            brand_label="Barsa",
+            store_line="creata_muebles",
+            tipo_mueble="Portofino silla",
+            medidas_texto="59 cm frente x 53 cm fondo x 90 cm alto",
+            api_key="",
+        )
+        self.assertEqual(res["store_line"], "creata_muebles")
+        self.assertEqual(res["store_line_name"], "CREATA Muebles")
+        self.assertEqual(res["bg_hex"], "#FFFFFF")
+        self.assertIn("#FFFFFF", res["portada_prompt"])
+        self.assertIn("0% sombras", res["portada_prompt"])
+        self.assertIn("STRICTLY 0% shadows", res["english_prompt"])
+        self.assertIn("CREATA MUEBLES WEB SHOPIFY", res["combo_prompt"])
+        self.assertIn("FOTO 3 · ISOMÉTRICO CON MEDIDAS", res["combo_prompt"])
+        self.assertIn("Ancho: 59", res["combo_prompt"])
 
     def test_outdoor_brand_uses_prompt_5_and_prompt_8_terraza(self) -> None:
         res = self.svc.build_brand_web_prompts(

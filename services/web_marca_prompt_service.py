@@ -28,6 +28,11 @@ from services.video_prompt_service import (
 from services.web_prompt_service import build_isometric_prompt_v1
 
 
+WEB_MARCA_STORE_LINES: Dict[str, str] = {
+    "🏡 CREATA Living (#F2EFEA)": "creata_living",
+    "🛋️ CREATA Muebles (#FFFFFF)": "creata_muebles",
+}
+
 WEB_MARCA_SIZES: Dict[str, str] = {
     "2048×2048 px (1:1 Shopify HD)": "2048x2048 px (cuadrado 1:1)",
     "1080×1080 px (1:1 Web)": "1080x1080 px (cuadrado 1:1)",
@@ -406,6 +411,7 @@ class WebMarcaPromptService:
         photos: List[Tuple[str, bytes]],
         *,
         brand_label: str = "",
+        store_line: str = "creata_living",
         portada_mode: str = "auto",
         size_label: str = "2048×2048 px (1:1 Shopify HD)",
         sku_code: str = "",
@@ -587,47 +593,64 @@ class WebMarcaPromptService:
         angle_es = _infer_camera_angle_es(subject_name, resolved_portada)
         room_es = _infer_interior_room_es(subject_name)
 
+        raw_line = (store_line or "creata_living").strip().lower()
+        is_creata_muebles = ("mueble" in raw_line) and ("living" not in raw_line)
+        store_line_key = "creata_muebles" if is_creata_muebles else "creata_living"
+        store_line_name = "CREATA Muebles" if is_creata_muebles else "CREATA Living"
+
+        # Fondo y sombra estándar según tienda elegida (CREATA Living = #F2EFEA con sombra suave | CREATA Muebles = #FFFFFF puro 0% sombras)
+        if is_creata_muebles:
+            std_bg_hex = "#FFFFFF"
+            std_bg_desc_es = "blanco puro digital #FFFFFF (RGB 255, 255, 255), sin juntas visibles, sin textura y sin objetos alrededor"
+            std_shadow_es = "0% sombras (sin sombra de piso, sin sombra de contacto y sin reflejo sobre el fondo #FFFFFF)"
+            std_shadow_en = "STRICTLY 0% shadows (zero ground shadow, zero contact shadow, zero floor reflection on the pure #FFFFFF backdrop)"
+        else:
+            std_bg_hex = "#F2EFEA"
+            std_bg_desc_es = "piedra cálida mate #F2EFEA (RGB 242, 239, 234), sin juntas visibles, sin textura de concreto y sin objetos alrededor"
+            std_shadow_es = "Sombra de contacto natural, suave y realista únicamente debajo de las patas o base sobre el piso #F2EFEA"
+            std_shadow_en = "subtle natural contact shadow directly beneath the base/legs on the #F2EFEA floor"
+
         # ---------------- FOTO 1: PORTADA (PROMPTS 1 A 6 / 6B) ----------------
         if resolved_portada == "prompt_2":
-            portada_title = "Prompt 2 — Maderas Mexicanas Artesanales (#F2EFEA)"
-            bg_hex = "#F2EFEA"
+            bg_hex = std_bg_hex
+            portada_title = f"Prompt 2 — Maderas Mexicanas Artesanales ({store_line_name} · {bg_hex})"
             portada_prompt = (
                 f"Toma como referencia estricta el mueble de madera ({subject_name}, marca {brand_name}) de la(s) imagen(es) adjunta(s) "
                 f"y mantén exactamente su silueta, ensambles, herrajes, grosor de cubierta, dirección de la veta y tono real de la madera "
                 f"({materials_desc}).{mat_override_es}{multi_photo_es}{dims_es}{notes_es}\n\n"
-                f"Genera una fotografía de estudio de catálogo web de alta gama para CREATA Muebles (Shopify Broadcast - IT):\n"
-                f"- Fondo sinfín completamente limpio y uniforme color piedra cálida mate #F2EFEA (RGB 242, 239, 234).\n"
+                f"Genera una fotografía de estudio de catálogo web de alta gama para {store_line_name} (Shopify Broadcast - IT):\n"
+                f"- Fondo sinfín completamente limpio y uniforme color {std_bg_desc_es}.\n"
                 f"- Iluminación lateral suave de estudio que revele la veta orgánica natural de la madera con acabado mate/satinado auténtico "
                 f"(evita reflejos plásticos o tonos anaranjados artificiales). Si el mueble tiene repisa abierta o espacio entre patas, "
-                f"el fondo #F2EFEA debe pasar limpiamente a través de todos los huecos sin dejar manchas blancas.\n"
-                f"- Sombra suave de contacto bajo la base/patas sobre el piso #F2EFEA.\n"
+                f"el fondo {bg_hex} debe pasar limpiamente a través de todos los huecos sin dejar manchas.\n"
+                f"- {std_shadow_es}.\n"
                 f"- Formato cuadrado 1:1 ({size_px}), toma {angle_es}, mueble centrado ocupando ~68% del ancho (65%–72%), "
                 f"con ~20% de aire superior libre para la etiqueta roja de descuento y márgenes laterales amplios para no recortarse en cuadrícula web.\n"
-                f"- Fotografía hiperrealista de catálogo editorial, sin decoración, sin texto, sin marcas de agua y sin halo blanco en los contornos."
+                f"- Fotografía hiperrealista de catálogo editorial, sin decoración, sin texto, sin marcas de agua y sin halo en los contornos."
             )
         elif resolved_portada == "prompt_3":
-            portada_title = "Prompt 3 — Tapicería Premium (#F2EFEA)"
-            bg_hex = "#F2EFEA"
+            bg_hex = std_bg_hex
+            portada_title = f"Prompt 3 — Tapicería Premium ({store_line_name} · {bg_hex})"
             portada_prompt = (
                 f"Conserva con fidelidad absoluta el mueble tapizado ({subject_name}, marca {brand_name}) de la(s) fotografía(s) de referencia: "
                 f"forma exacta de respaldos, brazos, volumen de cojines, costuras/vivos, patas y textura real del tapiz ({materials_desc}). "
                 f"No agregues cojines decorativos que no estén en la referencia ni deformes el ancho real.{mat_override_es}{multi_photo_es}{dims_es}{notes_es}\n\n"
-                f"Crea una fotografía profesional de estudio e-commerce para CREATA Muebles (Shopify Broadcast - IT):\n"
-                f"- Fondo sinfín liso y uniforme en piedra cálida mate #F2EFEA (RGB 242, 239, 234).\n"
+                f"Crea una fotografía profesional de estudio e-commerce para {store_line_name} (Shopify Broadcast - IT):\n"
+                f"- Fondo sinfín liso y uniforme en {std_bg_desc_es}.\n"
                 f"- Luz suave envolvente de softbox grande que muestre el tejido fino, caída natural de la tela o grano de la piel sin quemar telas blancas o ivory "
-                f"(si el tapiz es blanco/ivory/hueso, mantenlo nítido y fiel a su tono real separado suavemente del fondo #F2EFEA mediante sombreado sutil).\n"
-                f"- Sombra de contacto natural en el piso debajo de la base y patas.\n"
+                f"(si el tapiz es blanco/ivory/hueso, mantenlo nítido y fiel a su tono real separado limpiamente del fondo {bg_hex}).\n"
+                f"- {std_shadow_es}.\n"
                 f"- Encuadre cuadrado 1:1 ({size_px}), ángulo {angle_es}, mueble centrado ocupando 65%–72% del ancho (~68%), "
                 f"20% de espacio superior libre para insignia de descuento y márgenes laterales amplios.\n"
-                f"- Limpieza total: cero fondos de bodega, cero personas, cero texto, cero logotipos y cero bordes recortados blancos."
+                f"- Limpieza total: cero fondos de bodega, cero personas, cero texto, cero logotipos y cero bordes recortados."
             )
         elif resolved_portada == "prompt_4":
-            portada_title = "Prompt 4 — Casa Creata (Concreto Suave #D8D6D2)"
+            portada_title = f"Prompt 4 — Casa Creata (Concreto Suave #D8D6D2 · {store_line_name})"
             bg_hex = "#D8D6D2"
             portada_prompt = (
                 f"Usa el mueble exacto ({subject_name}, marca {brand_name}) de la(s) foto(s) adjunta(s) sin alterar sus dimensiones, materiales, "
                 f"tapiz ni acabado ({materials_desc}).{mat_override_es}{multi_photo_es}{dims_es}{notes_es}\n\n"
-                f"Fotografía arquitectónica de estudio de galería minimalista estilo \"Casa Creata\" (Riviera Maya) para CREATA Muebles:\n"
+                f"Fotografía arquitectónica de estudio de galería minimalista estilo \"Casa Creata\" (Riviera Maya) para {store_line_name}:\n"
                 f"- Pared de fondo en microcemento/yeso mate gris cálido muy suave (#D8D6D2) con textura sutil y limpia, "
                 f"y piso continuo en madera roble claro natural mate o piedra caliza neutra.\n"
                 f"- Luz natural arquitectónica difusa entrando lateralmente desde un gran ventanal fuera de cuadro, generando sombras suaves y elegantes sin contrastes duros.\n"
@@ -635,57 +658,57 @@ class WebMarcaPromptService:
                 f"20% de espacio libre arriba para etiqueta de descuento y márgenes laterales amplios; cero accesorios distractores, cero plantas invasivas, cero texto ni marcas de agua."
             )
         elif resolved_portada == "prompt_5":
-            portada_title = "Prompt 5 — Exterior y Terraza (#F2EFEA)"
-            bg_hex = "#F2EFEA"
+            bg_hex = std_bg_hex
+            portada_title = f"Prompt 5 — Exterior y Terraza ({store_line_name} · {bg_hex})"
             portada_prompt = (
                 f"Usa el mueble de exterior ({subject_name}, marca {brand_name}) de la(s) foto(s) de referencia respetando al 100% "
                 f"su estructura y materiales reales ({materials_desc}) y los cojines exactos de la referencia.{mat_override_es}{multi_photo_es}{dims_es}{notes_es}\n\n"
-                f"Genera la foto principal (Portada) de catálogo web para CREATA Muebles (Shopify Broadcast - IT):\n"
-                f"- Fondo sinfín uniforme piedra cálida mate #F2EFEA (RGB 242, 239, 234) para mantener uniformidad total en la cuadrícula de la tienda.\n"
+                f"Genera la foto principal (Portada) de catálogo web para {store_line_name} (Shopify Broadcast - IT):\n"
+                f"- Fondo sinfín uniforme {std_bg_desc_es} para mantener uniformidad total en la cuadrícula de la tienda.\n"
                 f"- Iluminación natural limpia de estudio tipo luz de día neutra que resalte la veta seca de la teca, el tejido de cuerda exterior "
                 f"y el blanco limpio de la piedra sinterizada sin reflejos quemados.\n"
-                f"- El fondo #F2EFEA debe verse limpiamente a través de todos los espacios abiertos entre patas, descansabrazos y tejidos.\n"
+                f"- El fondo {bg_hex} debe verse limpiamente a través de todos los espacios abiertos entre patas, descansabrazos y tejidos.\n"
+                f"- {std_shadow_es}.\n"
                 f"- Encuadre cuadrado 1:1 ({size_px}), vista 3/4 natural, mueble centrado ocupando ~68% del ancho (65%–72%), "
-                f"20% de aire libre arriba para insignia de descuento y sombra de contacto suave abajo. Cero texto, cero marcas de agua y cero halos blancos."
+                f"20% de aire libre arriba para insignia de descuento. Cero texto, cero marcas de agua y cero halos."
             )
         elif resolved_portada in ("prompt_6", "prompt_6_plant"):
             is_plant = resolved_portada == "prompt_6_plant"
-            bg_hex = "#FFFFFF" if is_plant else "#F2EFEA"
-            bg_line = (
-                "- Fondo sinfín liso y uniforme en blanco puro #FFFFFF (RGB 255, 255, 255) exclusivo para follaje/planta artificial de la línea CREATA Accesorios."
-                if is_plant
-                else "- Fondo sinfín liso y uniforme en piedra cálida mate #F2EFEA (RGB 242, 239, 234)."
-            )
+            bg_hex = "#FFFFFF" if (is_plant or is_creata_muebles) else "#F2EFEA"
+            if is_plant:
+                bg_line = "- Fondo sinfín liso y uniforme en blanco puro #FFFFFF (RGB 255, 255, 255) exclusivo para follaje/planta artificial de la línea CREATA Accesorios."
+            else:
+                bg_line = f"- Fondo sinfín liso y uniforme en {std_bg_desc_es}."
             portada_title = (
-                "Prompt 6B — Follaje / Planta Artificial (#FFFFFF)"
+                f"Prompt 6B — Follaje / Planta Artificial (#FFFFFF · {store_line_name})"
                 if is_plant
-                else "Prompt 6 — Cristal, Mármol, Metal, Espejos y Decoración (#F2EFEA)"
+                else f"Prompt 6 — Cristal, Mármol, Metal, Espejos y Decoración ({store_line_name} · {bg_hex})"
             )
             portada_prompt = (
                 f"Usa el artículo exacto ({subject_name}, marca {brand_name}) de la(s) foto(s) de referencia manteniendo fielmente sus proporciones, "
                 f"vetas de mármol/travertino, tono metálico, transparencia del cristal templado o filtrasol y acabado real ({materials_desc})."
                 f"{mat_override_es}{multi_photo_es}{dims_es}{notes_es}\n\n"
-                f"Fotografía profesional de producto e-commerce de lujo para CREATA Muebles (Shopify Broadcast - IT):\n"
+                f"Fotografía profesional de producto e-commerce de lujo para {store_line_name} (Shopify Broadcast - IT):\n"
                 f"{bg_line}\n"
                 f"- Manejo fotográfico profesional de transparencias y reflejos: a través de las cubiertas de cristal templado o bases abiertas debe verse "
-                f"con naturalidad el tono {bg_hex} del fondo (NUNCA relleno blanco sólido debajo del vidrio), con reflejos suaves y controlados en bordes de cristal, espejos y metales.\n"
-                f"- Iluminación de estudio de precisión con softboxes largos para gradientes limpios en metal/cerámica y sombra de contacto suave en la base.\n"
+                f"con naturalidad el tono {bg_hex} del fondo, con reflejos suaves y controlados en bordes de cristal, espejos y metales.\n"
+                f"- Iluminación de estudio de precisión con softboxes largos para gradientes limpios en metal/cerámica. {std_shadow_es}.\n"
                 f"- Encuadre cuadrado 1:1 ({size_px}), centrado, ocupando 65%–70% del ancho con 20% de aire superior libre, cero distorsión, cero texto y cero marcas de agua."
             )
         else:
-            portada_title = "Prompt 1 — Maestro Universal Portada Web (#F2EFEA Creata Living)"
-            bg_hex = "#F2EFEA"
+            bg_hex = std_bg_hex
+            portada_title = f"Prompt 1 — Maestro Universal Portada Web ({store_line_name} · {bg_hex})"
             portada_prompt = (
                 f"Usa el mueble de la(s) foto(s) de referencia adjunta(s) conservando al 100% su diseño real, proporciones, geometría, número de piezas, "
                 f"costuras, veta de madera, acabado y color exacto de tapiz/estructura (NO agregues cojines extra, NO inventes patas ni cambies el tono real)."
                 f"{mat_override_es}{multi_photo_es}{dims_es}{notes_es}\n\n"
-                f"Coloca únicamente el {subject_name} de la marca {brand_name} en una fotografía profesional de estudio de catálogo e-commerce de lujo estilo \"Creata Living\":\n"
-                f"- Fondo sinfín uniforme y completamente liso en color piedra cálida mate #F2EFEA (RGB 242, 239, 234), sin juntas visibles, sin textura de concreto y sin objetos alrededor.\n"
+                f"Coloca únicamente el {subject_name} de la marca {brand_name} en una fotografía profesional de estudio de catálogo e-commerce de lujo estilo \"{store_line_name}\":\n"
+                f"- Fondo sinfín uniforme y completamente liso en color {std_bg_desc_es}.\n"
                 f"- Iluminación de estudio suave y difusa desde 45° superior izquierdo que resalte la textura real de {materials_desc} sin quemar blancos ni saturar naranjas.\n"
-                f"- Sombra de contacto natural, suave y realista únicamente debajo de las patas o base sobre el piso #F2EFEA.\n"
+                f"- {std_shadow_es}.\n"
                 f"- Composición cuadrada 1:1 ({size_px}), cámara a la altura natural del mueble con perspectiva limpia sin distorsión angular; "
                 f"el mueble ocupa ~68% del ancho (65%–72%) centrado horizontalmente, dejando margen amplio arriba (20% libre para etiqueta roja de descuento) y márgenes laterales generosos para no recortarse en cuadrícula web.\n"
-                f"- Cero texto, cero logotipos, cero marcas de agua, cero halos blancos en los bordes."
+                f"- Cero texto, cero logotipos, cero marcas de agua, cero halos en los bordes."
             )
 
         # ---------------- FOTO 2: AMBIENTE EDITORIAL / HOVER (PROMPT 7 O PROMPT 8) ----------------
@@ -695,7 +718,7 @@ class WebMarcaPromptService:
                 f"Toma el mueble de exterior ({subject_name}, marca {brand_name}) exacto de la(s) foto(s) de referencia respetando al 100% "
                 f"su estructura real ({materials_desc}) y cojines exactos (NUNCA hagas acercamiento de tela ni alteres el diseño real)."
                 f"{mat_override_es}{dims_es}{notes_es}\n\n"
-                f"Colócalo como protagonista (Foto 2 hover/galería de creatamuebles.com) en una terraza residencial contemporánea de lujo estilo Riviera Maya / Tulum:\n"
+                f"Colócalo como protagonista (Foto 2 hover/galería de {store_line_name}) en una terraza residencial contemporánea de lujo estilo Riviera Maya / Tulum:\n"
                 f"- Piso de piedra caliza/travertino claro mate, muro en chukum o estuco arena suave, vegetación tropical sutil desenfocada al fondo "
                 f"y luz solar suave de media tarde (sombras suaves, nunca sol quemado de mediodía).\n"
                 f"- Escala realista y estilismo minimalista sin tapar el producto.\n"
@@ -706,11 +729,20 @@ class WebMarcaPromptService:
             ambiente_prompt = (
                 f"Toma el {subject_name} (marca {brand_name}) exacto de la(s) foto(s) de referencia sin modificar su diseño, color, tela, madera ni tamaño real "
                 f"(NUNCA generes acercamiento de muestra de tela como Foto 2).{mat_override_es}{dims_es}{notes_es}\n\n"
-                f"Colócalo como protagonista (Foto 2 hover/galería de creatamuebles.com) en una fotografía editorial de interiorismo contemporáneo estilo lujo tropical-minimalista (Cancún / Riviera Maya / Casa Creata):\n"
+                f"Colócalo como protagonista (Foto 2 hover/galería de {store_line_name}) en una fotografía editorial de interiorismo contemporáneo estilo lujo tropical-minimalista (Cancún / Riviera Maya / Casa Creata):\n"
                 f"- Espacio: {room_es} con muros en tono hueso/arena mate, piso de madera natural o piedra travertino mate y luz natural cálida filtrada por cortinas de lino ligero.\n"
                 f"- Estilismo sobrio y real que ayude a percibir la escala real del mueble (ej. 1 libro de arte, 1 jarrón de cerámica orgánica neutra o alfombra de lana natural, sin tapar el mueble ni saturar la escena).\n"
                 f"- Fotografía tomada con lente 50mm (cero gran angular deformado), profundidad de campo natural, colores fieles y cálidos, relación 1:1 cuadrada ({size_px}), sin texto, sin personas y sin logotipos."
             )
+
+        # ---------------- FOTO 3: ISOMÉTRICO (PROMPT ISOMÉTRICO 1 CON MEDIDAS DEL SKU) ----------------
+        isometric_prompt = build_isometric_prompt_v1(
+            medidas_texto=clean_medidas,
+            ancho=ancho,
+            fondo=fondo,
+            alto=alto,
+            diametro=diametro,
+        )
 
         # ---------------- VERSIÓN RÁPIDA EN INGLÉS (MÁXIMA FIDELIDAD HEX / NANO BANANA / FLUX) ----------------
         bg_en_desc = (
@@ -722,45 +754,46 @@ class WebMarcaPromptService:
                 else "seamless pure digital white studio backdrop in exact hex #FFFFFF (RGB 255, 255, 255)"
             )
         )
+        en_shadow_clause = (
+            "subtle natural contact shadow directly beneath the base/legs on the floor"
+            if bg_hex in ("#F2EFEA", "#D8D6D2")
+            else std_shadow_en
+        )
         english_prompt = (
-            f"Product photography for CREATA Muebles e-commerce catalog (creatamuebles.com — Shopify Broadcast theme). "
+            f"Product photography for {store_line_name} e-commerce catalog (creatamuebles.com — Shopify Broadcast theme). "
             f"Strictly preserve 100% of the exact furniture piece from the attached reference image(s): identical silhouette, proportions, "
             f"upholstery fabric/color, wood grain/finish, legs, stitching, and hardware—do NOT add extra pillows, props, or alter design details."
             f"{mat_override_en}{dims_en}{notes_en}\n\n"
             f"Place ONLY the {subject_name} ({brand_name}, {materials_desc}) centered on a {bg_en_desc}. "
-            f"Soft diffused studio key light from upper-left 45°, subtle natural contact shadow directly beneath the base/legs on the floor. "
-            f"Any glass tabletops, open shelves, or spaces between legs must cleanly show the {bg_hex} background through them (no trapped pure white). "
+            f"Soft diffused studio key light from upper-left 45°, {en_shadow_clause}. "
+            f"Any glass tabletops, open shelves, or spaces between legs must cleanly show the {bg_hex} background through them. "
             f"Square 1:1 aspect ratio ({size_px}), clean eye-level perspective with no wide-angle distortion, furniture occupies ~68% width (65%–72%) "
             f"centered horizontally with generous top headroom (~20% empty space reserved for the red '20% OFF' discount badge) and wide left/right margins. "
             f"Zero text, zero logos, zero watermarks, zero white cutout halos."
         )
 
-        # ---------------- LOTE COMBINADO: FOTO 1 (PORTADA) + FOTO 2 (AMBIENTE HOVER) ----------------
+        # ---------------- LOTE COMPLETO DE GOLPE: TODAS LAS FOTOS (1 PORTADA + 2 AMBIENTE + 3 ISOMÉTRICO) ----------------
         combo_prompt = (
-            f"CREATA MUEBLES WEB SHOPIFY (BROADCAST - IT) — LOTE DE 2 FOTOS ({size_px} · MARCA: {brand_name.upper()})\n"
+            f"{store_line_name.upper()} WEB SHOPIFY (BROADCAST - IT) — TODAS LAS FOTOS DE GOLPE (3 IMÁGENES INDEPENDIENTES · MARCA: {brand_name.upper()})\n"
             f"Adjuntos: {' · '.join(attach_slots)}\n\n"
-            f"EJECUCIÓN EN 1 SOLO TURNO (SIN COLLAGE, 2 IMÁGENES INDEPENDIENTES {size_px}):\n"
-            f"- Genera las 2 fotos independientes a resolución completa ({size_px}, 1:1). Re-ancla DIRECTAMENTE a las fotos originales del usuario antes de generar Foto 2 para 0% deriva visual.\n"
-            f"- Foto 1 = Portada limpia de catálogo ({bg_hex}, 65%–72% ancho, 20% aire arriba para etiqueta 20% OFF).\n"
-            f"- Foto 2 = Ambiente editorial hover (NUNCA muestra de tela).\n\n"
+            f"EJECUCIÓN EN 1 SOLO TURNO (SIN COLLAGE, SIN CUADRÍCULA — 3 IMÁGENES INDEPENDIENTES):\n"
+            f"- Genera las 3 fotos independientes en ESTA MISMA RESPUESTA en orden exacto (Foto 1 → Foto 2 → Foto 3).\n"
+            f"- REGLA ANTI-DERIVA: Antes de generar Foto 2 y Foto 3, vuelve a leer DIRECTAMENTE las fotos originales subidas por el usuario (NUNCA copies tu imagen anterior).\n"
+            f"- SOLO si tu plataforma limita estrictamente a 1 imagen por mensaje, entrega Foto 1 ahora y continúa en orden cada vez que el usuario responda \"foto\".\n\n"
             f"=== FOTO 1 · PORTADA ({portada_title}) ===\n"
             f"{portada_prompt}\n\n"
             f"=== FOTO 2 · AMBIENTE HOVER ({ambiente_title}) [RE-ANCLAR A FOTOS ORIGINALES — 0% DERIVA] ===\n"
-            f"{ambiente_prompt}"
-        )
-
-        isometric_prompt = build_isometric_prompt_v1(
-            medidas_texto=clean_medidas,
-            ancho=ancho,
-            fondo=fondo,
-            alto=alto,
-            diametro=diametro,
+            f"{ambiente_prompt}\n\n"
+            f"=== FOTO 3 · ISOMÉTRICO CON MEDIDAS (PROMPT ISOMÉTRICO 1 · 2080x2080) [RE-ANCLAR A FOTOS ORIGINALES — 0% DERIVA] ===\n"
+            f"{isometric_prompt}"
         )
 
         gc.collect()
 
         used_ai_any = any(bool(a.get("used_ai")) for a in analyses)
         return {
+            "store_line": store_line_key,
+            "store_line_name": store_line_name,
             "brand_label": brand_entry["label"],
             "brand_name": brand_name,
             "portada_mode": resolved_portada,

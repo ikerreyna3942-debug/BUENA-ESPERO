@@ -39,6 +39,7 @@ from modules.ui_helpers import (
 from services.web_marca_prompt_service import (
     WEB_MARCA_PORTADA_MODES,
     WEB_MARCA_SIZES,
+    WEB_MARCA_STORE_LINES,
     list_brand_labels,
     web_marca_prompt_service,
 )
@@ -201,7 +202,11 @@ section[data-testid="stFileUploaderDropzone"] {
 
     with col_work:
         with st.container(border=True):
-            # Fila compacta de configuración Web por Marca (se conservan al presionar Borrar)
+            # Fila compacta de configuración Web (se conservan al presionar Borrar): Tienda | Marca | Estilo | Tamaño
+            store_line_options = list(WEB_MARCA_STORE_LINES.keys())
+            if st.session_state.get("wm_keep_store_line") not in store_line_options:
+                st.session_state["wm_keep_store_line"] = store_line_options[0]
+
             brand_options = list_brand_labels()
             if st.session_state.get("wm_keep_brand") not in brand_options:
                 st.session_state["wm_keep_brand"] = brand_options[0]
@@ -216,7 +221,15 @@ section[data-testid="stFileUploaderDropzone"] {
             if st.session_state.get("wm_keep_size") not in size_options:
                 st.session_state["wm_keep_size"] = size_options[0]
 
-            c_br, c_st, c_sz = st.columns([1.1, 1.35, 0.95], gap="small", vertical_alignment="center")
+            c_ln, c_br = st.columns([1.0, 1.2], gap="small", vertical_alignment="center")
+            with c_ln:
+                store_line_sel = st.selectbox(
+                    "Línea Web",
+                    store_line_options,
+                    key="wm_keep_store_line",
+                    label_visibility="collapsed",
+                )
+                store_line_key = WEB_MARCA_STORE_LINES[store_line_sel]
             with c_br:
                 brand_sel = st.selectbox(
                     "Marca",
@@ -224,6 +237,8 @@ section[data-testid="stFileUploaderDropzone"] {
                     key="wm_keep_brand",
                     label_visibility="collapsed",
                 )
+
+            c_st, c_sz = st.columns([1.3, 0.9], gap="small", vertical_alignment="center")
             with c_st:
                 portada_sel_label = st.selectbox(
                     "Estilo Portada",
@@ -461,10 +476,11 @@ section[data-testid="stFileUploaderDropzone"] {
                     sku_diam = (sku_info.get("diametro") or "").strip() if sku_info else ""
 
                     photos_pairs = [(nm, raw) for nm, raw, _badge in all_photos_triples]
-                    with st.spinner(f"Generando prompts web CREATA ({brand_sel})..."):
+                    with st.spinner(f"Generando prompts web ({store_line_sel} · {brand_sel})..."):
                         res = web_marca_prompt_service.build_brand_web_prompts(
                             photos_pairs,
                             brand_label=brand_sel,
+                            store_line=store_line_key,
                             portada_mode=portada_key,
                             size_label=size_sel,
                             sku_code=sku_code,
@@ -502,6 +518,7 @@ section[data-testid="stFileUploaderDropzone"] {
                 )
             else:
                 meta_bits = [
+                    f"🏪 {res.get('store_line_name', 'CREATA Living')}",
                     f"🏷️ {res.get('brand_name', 'CREATA')}",
                     f"🎨 {res.get('bg_hex', '#F2EFEA')}",
                     f"📐 {res.get('size_px', '2048x2048')}",
@@ -512,9 +529,26 @@ section[data-testid="stFileUploaderDropzone"] {
                     meta_bits.append(f"📏 {res['medidas_texto']}")
                 st.caption(" · ".join(meta_bits))
 
-                t_p1, t_p2, t_iso, t_en, t_combo = st.tabs(
-                    ["🖼️ Foto 1 · Portada", "🏡 Foto 2 · Ambiente", "📐 Isométrico", "🇺🇸 English", "📦 1 + 2"]
+                t_combo, t_p1, t_p2, t_iso, t_en = st.tabs(
+                    ["📦 Todo (3 fotos)", "🖼️ Portada", "🏡 Ambiente", "📐 Isométrico", "🇺🇸 English"]
                 )
+
+                with t_combo:
+                    cb_txt = res.get("combo_prompt", "")
+                    render_copy_button(
+                        cb_txt,
+                        label="📋 Copiar todo (3 fotos de golpe)",
+                        key=f"wm_cp_cb_{ck}_{gen_id}",
+                        extra_link_url="https://accounts.google.com/AccountChooser?continue=https://gemini.google.com/app",
+                        extra_link_label="♊ Gemini",
+                    )
+                    st.text_area(
+                        "Todo de golpe (Portada + Ambiente + Isométrico)",
+                        cb_txt,
+                        height=265,
+                        key=f"wm_out_cb_{ck}_{gen_id}",
+                        label_visibility="collapsed",
+                    )
 
                 with t_p1:
                     p1_txt = res.get("portada_prompt", "")
@@ -571,7 +605,7 @@ section[data-testid="stFileUploaderDropzone"] {
                     en_txt = res.get("english_prompt", "")
                     render_copy_button(
                         en_txt,
-                        label="📋 Copy English (#F2EFEA)",
+                        label=f"📋 Copy English ({res.get('bg_hex', '#F2EFEA')})",
                         key=f"wm_cp_en_{ck}_{gen_id}",
                         extra_link_url="https://accounts.google.com/AccountChooser?continue=https://aistudio.google.com/",
                         extra_link_label="⚡ AI Studio",
@@ -581,22 +615,5 @@ section[data-testid="stFileUploaderDropzone"] {
                         en_txt,
                         height=265,
                         key=f"wm_out_en_{ck}_{gen_id}",
-                        label_visibility="collapsed",
-                    )
-
-                with t_combo:
-                    cb_txt = res.get("combo_prompt", "")
-                    render_copy_button(
-                        cb_txt,
-                        label="📋 Copiar Foto 1 + Foto 2",
-                        key=f"wm_cp_cb_{ck}_{gen_id}",
-                        extra_link_url="https://chatgpt.com/",
-                        extra_link_label="🤖 ChatGPT",
-                    )
-                    st.text_area(
-                        "Combo Portada + Ambiente",
-                        cb_txt,
-                        height=265,
-                        key=f"wm_out_cb_{ck}_{gen_id}",
                         label_visibility="collapsed",
                     )
