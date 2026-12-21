@@ -35,6 +35,11 @@ except Exception as e:
     print(f"[SheetsService] Librerías de Google API no disponibles en este entorno: {e}")
 
 DEFAULT_SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg")
+REMOTE_SKU_DIMENSIONS_URL = os.environ.get(
+    "REMOTE_SKU_DIMENSIONS_URL",
+    "https://buena-espero.onrender.com/app/static/sku_dimensions.json",
+).strip()
+SAFE_SKU_EXPORT_FIELDS = ("sku", "nombre", "tipo_mueble", "medidas", "frente", "fondo", "alto", "diametro")
 BUZON_DRIVE_ID = "1rwRk-bZtb8m4Hso9pCJE1A0_QiS-rqUQ"
 FOTOS_FINAL_DRIVE_ID = "1lfq8VBF1q-Kg9m6_qd2GU5zxwEywYw_B"
 INFO_MIA_DRIVE_ID = "1MJ90Y9Jsjd5jezwLnSUekuR15rcWFYxi"
@@ -2942,6 +2947,98 @@ class SheetsService:
 
         return None
 
+    def export_safe_sku_dimensions_static(
+        self,
+        live_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+        target_path: Optional[Path] = None,
+    ) -> bool:
+        """
+        Exporta un índice JSON de solo lectura únicamente con SKU, nombre, tipo y medidas
+        (CERO precios, CERO costos, CERO enlaces privados, CERO credenciales) en `static/sku_dimensions.json`
+        para que Streamlit lo sirva oficialmente a equipos de escritorio sin credenciales locales.
+        """
+        if live_cache is None:
+            if not self._sku_catalog_cache:
+                self._load_sku_catalog_cache()
+            live_cache = self._sku_catalog_cache
+        if not live_cache or not isinstance(live_cache, dict):
+            return False
+
+        safe_payload: Dict[str, Dict[str, str]] = {}
+        for k, v in live_cache.items():
+            if not isinstance(v, dict):
+                continue
+            sku_key = str(k or v.get("sku") or "").strip().upper()
+            if not sku_key:
+                continue
+            entry = {field: str(v.get(field) or "").strip() for field in SAFE_SKU_EXPORT_FIELDS}
+            if not entry["sku"]:
+                entry["sku"] = sku_key
+            safe_payload[sku_key] = entry
+
+        if not safe_payload:
+            return False
+
+        out_path = target_path or (Path(__file__).resolve().parent.parent / "static" / "sku_dimensions.json")
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = out_path.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(safe_payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            os.replace(str(tmp_path), str(out_path))
+            return True
+        except Exception:
+            return False
+
+    def _fetch_sku_catalog_from_remote_bridge(self) -> Optional[Dict[str, Dict[str, Any]]]:
+        """Descarga el catálogo de medidas de solo lectura desde el puente Render cuando esta PC no tiene credenciales locales."""
+        if os.environ.get("RENDER") or os.environ.get("DISABLE_REMOTE_SKU_BRIDGE") == "1":
+            return None
+        url = os.environ.get("REMOTE_SKU_DIMENSIONS_URL", REMOTE_SKU_DIMENSIONS_URL).strip()
+        if not url or not url.lower().startswith("https://"):
+            return None
+
+        ssl_ctx = None
+        try:
+            import ssl
+            try:
+                import certifi  # type: ignore
+
+                ca_path = certifi.where()
+                if ca_path and os.path.exists(ca_path):
+                    ssl_ctx = ssl.create_default_context(cafile=ca_path)
+            except Exception:
+                ssl_ctx = ssl.create_default_context()
+        except Exception:
+            ssl_ctx = None
+
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "EstudioIA-Desktop/1.4", "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=45, context=ssl_ctx) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return None
+                raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw)
+            if not isinstance(data, dict) or not data:
+                return None
+            clean: Dict[str, Dict[str, Any]] = {}
+            for k, v in data.items():
+                if not isinstance(v, dict):
+                    continue
+                if not any(v.get(f) for f in ("sku", "medidas", "nombre", "tipo_mueble")):
+                    continue
+                sku_k = str(k or v.get("sku") or "").strip().upper()
+                if not sku_k:
+                    continue
+                clean[sku_k] = {field: str(v.get(field) or "").strip() for field in SAFE_SKU_EXPORT_FIELDS}
+                if not clean[sku_k]["sku"]:
+                    clean[sku_k]["sku"] = sku_k
+            return clean if clean else None
+        except Exception:
+            return None
+
     def _load_sku_catalog_cache(self):
         """Carga en memoria el catálogo de SKUs de DATOS GENERAL directamente en vivo desde Google Sheets y actualiza el caché de respaldo."""
         from services.observability import classify_error, log_event, observe_call, safe_error_text
@@ -3033,6 +3130,7 @@ class SheetsService:
                             target_p.write_text(serialized, encoding="utf-8")
                         except Exception:
                             pass
+                    self.export_safe_sku_dimensions_static(live_cache)
                 return
             except Exception as e:
                 log_event(
@@ -3045,7 +3143,27 @@ class SheetsService:
                     meta={"error": safe_error_text(e, 220)},
                 )
 
-        # 2. FALLBACK A DISCO SI NO HAY CONEXIÓN A INTERNET O FALLÓ LA API
+        # 2. PUENTE REMOTO DE SOLO LECTURA (medidas/SKU sincronizados en Render desde DATOS GENERAL)
+        # Permite que cualquier PC de escritorio sin carpeta privada de credenciales obtenga medidas al instante.
+        remote_cache = self._fetch_sku_catalog_from_remote_bridge()
+        if remote_cache:
+            self._sku_catalog_cache = remote_cache
+            self._sku_catalog_last_sync = time.time()
+            try:
+                temp_disk_cache.write_text(json.dumps(remote_cache, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
+            log_event(
+                "sheets.sku_catalog.remote_bridge_ok",
+                service="sheets_service",
+                operation="_load_sku_catalog_cache",
+                level="info",
+                status="ok",
+                meta={"source": "render_static_bridge", "sku_count": len(remote_cache)},
+            )
+            return
+
+        # 3. FALLBACK A DISCO SI NO HAY CONEXIÓN A INTERNET O FALLÓ LA API
         if temp_disk_cache.exists():
             disk_cache = temp_disk_cache
         if disk_cache.exists():

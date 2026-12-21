@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: streamlit run main.py --server.port $PORT --server.address 0.0.0.0
+    startCommand: sh -c 'python -c "from services.sheets_service import sheets_service; sheets_service.export_safe_sku_dimensions_static()" || true; exec streamlit run main.py --server.port $PORT --server.address 0.0.0.0'
     healthCheckPath: /_stcore/health
     autoDeploy: true
     envVars:

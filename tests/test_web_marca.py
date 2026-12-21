@@ -206,6 +206,80 @@ class TestWebMarcaPromptServiceAndUI(unittest.TestCase):
         for forbidden in ("GEMINI_API_KEY", "secrets.toml", "api_key_input", "password"):
             self.assertNotIn(forbidden, ui_src)
 
+    def test_safe_static_sku_bridge_export_and_remote_fallback(self) -> None:
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+        from services.sheets_service import SAFE_SKU_EXPORT_FIELDS, SheetsService
+
+        cfg = (REPO_ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+        self.assertIn("enableStaticServing = true", cfg)
+        gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("static/sku_dimensions.json", gitignore)
+
+        svc = object.__new__(SheetsService)
+        svc.service = None
+        svc._sku_catalog_cache = {}
+        svc._sku_catalog_last_sync = 0.0
+        svc._sku_catalog_lock = __import__("threading").Lock()
+
+        sample_live = {
+            "WH1945": {
+                "sku": "WH1945",
+                "nombre": "CUADRO TRIPTICO PRIMITIVO 80X80 C/U",
+                "tipo_mueble": "CUADRO",
+                "medidas": "80 cm frente x 80 cm fondo",
+                "frente": "80",
+                "fondo": "80",
+                "alto": "",
+                "diametro": "n/A",
+                "precio_publico": "99999",
+                "costo": "12345",
+                "foto_privada": "https://drive.google.com/secret",
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "sku_dimensions.json"
+            self.assertTrue(svc.export_safe_sku_dimensions_static(sample_live, target_path=out_file))
+            exported = json.loads(out_file.read_text(encoding="utf-8"))
+            self.assertIn("WH1945", exported)
+            self.assertEqual(set(exported["WH1945"].keys()), set(SAFE_SKU_EXPORT_FIELDS))
+            self.assertNotIn("precio_publico", exported["WH1945"])
+            self.assertNotIn("costo", exported["WH1945"])
+            self.assertNotIn("foto_privada", exported["WH1945"])
+            self.assertEqual(exported["WH1945"]["tipo_mueble"], "CUADRO")
+            self.assertEqual(exported["WH1945"]["medidas"], "80 cm frente x 80 cm fondo")
+
+            payload_bytes = out_file.read_bytes()
+
+            class _FakeResp:
+                status = 200
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return payload_bytes
+
+            clean_env = {k: v for k, v in os.environ.items() if k not in ("RENDER", "DISABLE_REMOTE_SKU_BRIDGE")}
+            with mock.patch.dict(os.environ, clean_env, clear=True):
+                with mock.patch("urllib.request.urlopen", return_value=_FakeResp()):
+                    fetched = svc._fetch_sku_catalog_from_remote_bridge()
+                    self.assertIsNotNone(fetched)
+                    assert fetched is not None
+                    self.assertEqual(fetched["WH1945"]["tipo_mueble"], "CUADRO")
+                    self.assertEqual(fetched["WH1945"]["frente"], "80")
+                    self.assertEqual(fetched["WH1945"]["fondo"], "80")
+
+            with mock.patch.dict(os.environ, {"RENDER": "true"}, clear=False):
+                self.assertIsNone(svc._fetch_sku_catalog_from_remote_bridge())
+            with mock.patch.dict(os.environ, {"DISABLE_REMOTE_SKU_BRIDGE": "1"}, clear=False):
+                self.assertIsNone(svc._fetch_sku_catalog_from_remote_bridge())
+
 
 if __name__ == "__main__":
     unittest.main()

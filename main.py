@@ -108,6 +108,40 @@ def _load_env_files_silent(base_dir=None) -> list[Path]:
 _load_env_files_silent()
 _sync_streamlit_secrets_to_env()
 
+_SKU_BRIDGE_WARM_TS = 0.0
+
+
+def _ensure_sku_bridge_warm_async() -> None:
+    """En servidor nube (Render), mantiene actualizado static/sku_dimensions.json en segundo plano."""
+    global _SKU_BRIDGE_WARM_TS
+    if not (
+        os.environ.get("RENDER")
+        or os.environ.get("GOOGLE_CREDENTIALS_JSON")
+        or os.environ.get("GOOGLE_OAUTH_CREDENTIALS_JSON")
+    ):
+        return
+    import threading
+    import time
+
+    now = time.time()
+    static_file = BASE_DIR / "static" / "sku_dimensions.json"
+    if static_file.is_file() and (now - _SKU_BRIDGE_WARM_TS) < 300:
+        return
+    _SKU_BRIDGE_WARM_TS = now
+
+    def _worker() -> None:
+        try:
+            from services.sheets_service import sheets_service
+
+            sheets_service.export_safe_sku_dimensions_static()
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, name="sku-bridge-warm", daemon=True).start()
+
+
+_ensure_sku_bridge_warm_async()
+
 try:
     st.set_page_config(
         page_title="Estudio IA",
