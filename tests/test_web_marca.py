@@ -280,6 +280,45 @@ class TestWebMarcaPromptServiceAndUI(unittest.TestCase):
             with mock.patch.dict(os.environ, {"DISABLE_REMOTE_SKU_BRIDGE": "1"}, clear=False):
                 self.assertIsNone(svc._fetch_sku_catalog_from_remote_bridge())
 
+            # Simula Render devolviendo 404 (dormido) -> respaldo automático al CDN 24/7
+            import urllib.error
+
+            called_urls = []
+
+            def _render_404_then_cdn(req, *a, **kw):
+                u = req.full_url if hasattr(req, "full_url") else str(req)
+                called_urls.append(u)
+                if "onrender.com" in u:
+                    raise urllib.error.HTTPError(u, 404, "Not Found", {}, None)
+                return _FakeResp()
+
+            with mock.patch.dict(os.environ, clean_env, clear=True):
+                with mock.patch("urllib.request.urlopen", side_effect=_render_404_then_cdn):
+                    fetched_cdn = svc._fetch_sku_catalog_from_remote_bridge()
+                    self.assertIsNotNone(fetched_cdn)
+                    assert fetched_cdn is not None
+                    self.assertIn("WH1945", fetched_cdn)
+                    self.assertEqual(len(called_urls), 2)
+                    self.assertIn("onrender.com", called_urls[0])
+                    self.assertIn("raw.githubusercontent.com", called_urls[1])
+
+    def test_v9_prompts_always_include_sku_medidas_in_7_vistas_and_extraer(self) -> None:
+        from services.ai_prompt_service_v9 import ai_prompt_service_v9
+
+        meds = "52 cm frente x 54 cm fondo x 94 cm alto"
+        photo = _make_png((200, 195, 185))
+        for mode_id in ("catalogo", "extraer", "hd", "plano"):
+            res = ai_prompt_service_v9.build_prompts(
+                mode=mode_id,
+                furniture_name="CHASILLIOLIRM",
+                tipo_mueble="SILLA",
+                medidas_texto=meds,
+                furniture_filenames=["CHASILLIOLIRM.png"],
+                furniture_bytes_list=[photo],
+            )
+            prompt_txt = res["master_ais"]
+            self.assertIn(meds, prompt_txt, f"Mode {mode_id} missing medidas_texto")
+
 
 if __name__ == "__main__":
     unittest.main()

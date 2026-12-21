@@ -1935,6 +1935,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             sku_code = (sku.get("sku") or "").strip().upper()
             tipo = sku["tipo_mueble"]
             medidas_final = sku["medidas"]
+            if sku_code and not medidas_final:
+                _v9_sku_fetched = sheets_service.get_furniture_by_sku(sku_code, force_refresh=False)
+                if _v9_sku_fetched:
+                    medidas_final = (_v9_sku_fetched.get("medidas") or "").strip()
+                    if not tipo:
+                        tipo = (_v9_sku_fetched.get("tipo_mueble") or _v9_sku_fetched.get("nombre") or "").strip()
 
     # =====================================================================
     # ÁREA PRINCIPAL: INSUMOS (RENDER · SUBIR · COTIZACIÓN · SM) | PROMPTS V9
@@ -2249,6 +2255,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     bar.progress(done_n / total_n, text=f"🔄 Cuadro {done_n}/{total_n}...")
 
                 try:
+                    giro_notes = "\n".join(
+                        p for p in [
+                            f"Medidas exactas: {medidas_final}" if medidas_final else "",
+                            notas_clean,
+                        ] if p
+                    )
                     giro_res, giro_err = generate_turntable(
                         ai_prompt_service_v9,
                         giro_src[0],
@@ -2256,7 +2268,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         fabric_bytes=fabric_bytes,
                         wood_bytes=wood_bytes,
                         furniture_type=tipo or "",
-                        notes=notas_clean,
+                        notes=giro_notes,
                         frames=DEFAULT_FRAMES,
                         progress=_giro_progress,
                     )

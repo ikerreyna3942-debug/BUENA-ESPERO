@@ -39,6 +39,10 @@ REMOTE_SKU_DIMENSIONS_URL = os.environ.get(
     "REMOTE_SKU_DIMENSIONS_URL",
     "https://buena-espero.onrender.com/app/static/sku_dimensions.json",
 ).strip()
+REMOTE_SKU_DIMENSIONS_CDN_URL = os.environ.get(
+    "REMOTE_SKU_DIMENSIONS_CDN_URL",
+    "https://raw.githubusercontent.com/ikerreyna3942-debug/BUENA-ESPERO/sku-catalog-data/sku_dimensions.json",
+).strip()
 SAFE_SKU_EXPORT_FIELDS = ("sku", "nombre", "tipo_mueble", "medidas", "frente", "fondo", "alto", "diametro")
 BUZON_DRIVE_ID = "1rwRk-bZtb8m4Hso9pCJE1A0_QiS-rqUQ"
 FOTOS_FINAL_DRIVE_ID = "1lfq8VBF1q-Kg9m6_qd2GU5zxwEywYw_B"
@@ -2990,11 +2994,17 @@ class SheetsService:
             return False
 
     def _fetch_sku_catalog_from_remote_bridge(self) -> Optional[Dict[str, Dict[str, Any]]]:
-        """Descarga el catálogo de medidas de solo lectura desde el puente Render cuando esta PC no tiene credenciales locales."""
+        """Descarga el catálogo de medidas de solo lectura (Render en vivo -> CDN 24/7 respaldo) cuando esta PC no tiene credenciales locales."""
         if os.environ.get("RENDER") or os.environ.get("DISABLE_REMOTE_SKU_BRIDGE") == "1":
             return None
-        url = os.environ.get("REMOTE_SKU_DIMENSIONS_URL", REMOTE_SKU_DIMENSIONS_URL).strip()
-        if not url or not url.lower().startswith("https://"):
+        primary_url = os.environ.get("REMOTE_SKU_DIMENSIONS_URL", REMOTE_SKU_DIMENSIONS_URL).strip()
+        cdn_url = os.environ.get("REMOTE_SKU_DIMENSIONS_CDN_URL", REMOTE_SKU_DIMENSIONS_CDN_URL).strip()
+        candidates: List[Tuple[str, int]] = []
+        if primary_url and primary_url.lower().startswith("https://"):
+            candidates.append((primary_url, 8))
+        if cdn_url and cdn_url.lower().startswith("https://") and cdn_url != primary_url:
+            candidates.append((cdn_url, 20))
+        if not candidates:
             return None
 
         ssl_ctx = None
@@ -3011,33 +3021,36 @@ class SheetsService:
         except Exception:
             ssl_ctx = None
 
-        try:
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "EstudioIA-Desktop/1.4", "Accept": "application/json"},
-            )
-            with urllib.request.urlopen(req, timeout=45, context=ssl_ctx) as resp:
-                if getattr(resp, "status", 200) != 200:
-                    return None
-                raw = resp.read().decode("utf-8", errors="replace")
-            data = json.loads(raw)
-            if not isinstance(data, dict) or not data:
-                return None
-            clean: Dict[str, Dict[str, Any]] = {}
-            for k, v in data.items():
-                if not isinstance(v, dict):
+        for url, timeout_s in candidates:
+            try:
+                req = urllib.request.Request(
+                    url,
+                    headers={"User-Agent": "EstudioIA-Desktop/1.4", "Accept": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=timeout_s, context=ssl_ctx) as resp:
+                    if getattr(resp, "status", 200) != 200:
+                        continue
+                    raw = resp.read().decode("utf-8", errors="replace")
+                data = json.loads(raw)
+                if not isinstance(data, dict) or not data:
                     continue
-                if not any(v.get(f) for f in ("sku", "medidas", "nombre", "tipo_mueble")):
-                    continue
-                sku_k = str(k or v.get("sku") or "").strip().upper()
-                if not sku_k:
-                    continue
-                clean[sku_k] = {field: str(v.get(field) or "").strip() for field in SAFE_SKU_EXPORT_FIELDS}
-                if not clean[sku_k]["sku"]:
-                    clean[sku_k]["sku"] = sku_k
-            return clean if clean else None
-        except Exception:
-            return None
+                clean: Dict[str, Dict[str, Any]] = {}
+                for k, v in data.items():
+                    if not isinstance(v, dict):
+                        continue
+                    if not any(v.get(f) for f in ("sku", "medidas", "nombre", "tipo_mueble")):
+                        continue
+                    sku_k = str(k or v.get("sku") or "").strip().upper()
+                    if not sku_k:
+                        continue
+                    clean[sku_k] = {field: str(v.get(field) or "").strip() for field in SAFE_SKU_EXPORT_FIELDS}
+                    if not clean[sku_k]["sku"]:
+                        clean[sku_k]["sku"] = sku_k
+                if clean:
+                    return clean
+            except Exception:
+                continue
+        return None
 
     def _load_sku_catalog_cache(self):
         """Carga en memoria el catálogo de SKUs de DATOS GENERAL directamente en vivo desde Google Sheets y actualiza el caché de respaldo."""

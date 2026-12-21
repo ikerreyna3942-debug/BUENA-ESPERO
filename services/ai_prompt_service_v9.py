@@ -556,7 +556,9 @@ class AIPromptServiceV9(AIPromptServiceV8):
         if camera_line:
             lines.append(f"CAMERA & HORIZON: {camera_line}")
         if medidas_texto and medidas_texto.strip():
-            lines.append(f"DIMENSIONS (1:1 scale): {medidas_texto.strip()}.")
+            lines.append(
+                f"DIMENSIONS (1:1 exact real-world scale — MUST respect these exact physical proportions): {medidas_texto.strip()}."
+            )
         if fabric_line:
             lines.append(fabric_line)
         if wood_line:
@@ -631,6 +633,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 task_line=f"Create a clean 2D technical CAD line drawing (front, side, top orthographic views) of the {furn_item} in Image 1.{dim_req}",
                 lock_line="Match exact silhouette, proportions, leg geometry, and cushion divisions of Image 1.",
                 bg_line="STYLE: Crisp pure black (#000000) CAD lines on pure solid white #FFFFFF background. Zero color, zero shading, zero textures.",
+                medidas_texto=medidas_texto,
                 notas_usuario=notas_usuario,
                 avoid_line="3D shading, colors, textures, gradients, perspective distortion, messy lines, watermarks.",
                 out_fname=out_fname,
@@ -941,6 +944,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 lock_line=lock_ext,
                 camera_line=CAMERA_LEVEL_LINE,
                 bg_line=self._short_white_bg_line(True),
+                medidas_texto=medidas_texto,
                 notas_usuario=notas_clean,
                 avoid_line=avoid_ext,
                 out_fname=f"{clean_base_name}.png",
