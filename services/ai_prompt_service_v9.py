@@ -139,31 +139,34 @@ class AIPromptServiceV9(AIPromptServiceV8):
         sample_name: str = "",
         api_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Analiza la muestra original de tela usando el flujo directo de App 1 (V1)."""
+        """Analiza píxeles reales (boost=0.0, HEX/RGB exacto + líneas/figuras/textura) y enriquece opcionalmente con visión IA."""
+        from services.swatch_fidelity import analyze_swatch_exact
+
         clean_name = os.path.splitext(str(sample_name or "Muestra de tela").strip())[0].replace("_", " ").strip() or "Muestra de tela"
+        exact = analyze_swatch_exact(fabric_bytes, material_type="fabric", sample_name=clean_name)
         if not fabric_bytes:
-            return {
-                "name": clean_name,
-                "color_description": "exact original hue and thread tones of the attached swatch",
-                "texture_detail": "fine realistic woven textile micro-texture",
-                "finish_type": "Matte",
-            }
+            return exact
         try:
             from services.ai_prompt_service_v1 import ai_prompt_service
 
             res = ai_prompt_service.analyze_material(fabric_bytes, api_key=api_key, material_type="fabric")
             if isinstance(res, dict) and res:
-                if not res.get("name") or str(res.get("name", "")).startswith("Muestra ("):
-                    res["name"] = clean_name
-                return res
+                merged = dict(exact)
+                vis_name = str(res.get("name") or "").strip()
+                if vis_name and not vis_name.startswith("Muestra ("):
+                    merged["name"] = clean_name or vis_name
+                vis_tex = str(res.get("texture_detail") or "").strip()
+                if vis_tex and "micro-weave texture with authentic depth" not in vis_tex.lower():
+                    merged["texture_detail"] = f"{exact['texture_detail']} | {vis_tex}"
+                vis_col = str(res.get("color_description") or "").strip()
+                if vis_col and "tono y matiz" not in vis_col.lower():
+                    merged["color_description"] = f"{exact['color_description']} ({vis_col})"
+                if res.get("finish_type"):
+                    merged["finish_type"] = str(res["finish_type"]).strip()
+                return merged
         except Exception:
             pass
-        return {
-            "name": clean_name,
-            "color_description": "exact original hue and thread tones of the attached swatch",
-            "texture_detail": "fine realistic woven textile micro-texture",
-            "finish_type": "Matte",
-        }
+        return exact
 
     def analyze_material(
         self,
@@ -174,18 +177,41 @@ class AIPromptServiceV9(AIPromptServiceV8):
         boost: Optional[float] = None,
         custom_notes: str = "",
     ) -> Dict[str, Any]:
-        """En V9 las telas usan análisis directo estilo App 1 (sin boost CIELAB V8); maderas delegan a V7/V8."""
+        """En V9 tela y madera siempre miden píxeles reales (boost=0.0, HEX/RGB exacto + líneas/figuras/vetas) y enriquecen opcionalmente con visión."""
         mtype = (material_type or "auto").strip().lower()
         if any(k in mtype for k in ("fabric", "tela", "textil", "upholstery", "tapiz")):
             return self.analyze_fabric_v1_style(sample_bytes, sample_name=sample_name, api_key=api_key)
-        return super().analyze_material(
-            sample_bytes,
-            api_key=api_key,
-            material_type=material_type,
-            sample_name=sample_name,
-            boost=boost,
-            custom_notes=custom_notes,
-        )
+
+        from services.swatch_fidelity import analyze_swatch_exact
+
+        clean_name = os.path.splitext(str(sample_name or "Muestra de madera").strip())[0].replace("_", " ").strip() or "Muestra de madera"
+        exact_wood = analyze_swatch_exact(sample_bytes, material_type="wood", sample_name=clean_name)
+        try:
+            vis = super().analyze_material(
+                sample_bytes,
+                api_key=api_key,
+                material_type=material_type,
+                sample_name=sample_name,
+                boost=boost,
+                custom_notes=custom_notes,
+            )
+            if isinstance(vis, dict) and vis:
+                merged = dict(exact_wood)
+                vis_tex = str(vis.get("texture_detail") or "").strip()
+                if vis_tex and "fallback" not in vis_tex.lower():
+                    merged["texture_detail"] = f"{exact_wood['texture_detail']} | {vis_tex}"
+                vis_pat = str(vis.get("pattern_and_figures") or "").strip()
+                if vis_pat and "unpatterned" not in vis_pat.lower() and "fallback" not in vis_pat.lower():
+                    merged["pattern_and_figures"] = f"{exact_wood['pattern_and_figures']} | {vis_pat}"
+                vis_col = str(vis.get("color_description") or "").strip()
+                if vis_col and "tono y matiz" not in vis_col.lower() and "fallback" not in vis_col.lower():
+                    merged["color_description"] = f"{exact_wood['color_description']} ({vis_col})"
+                if vis.get("finish_type"):
+                    merged["finish_type"] = str(vis["finish_type"]).strip()
+                return merged
+        except Exception:
+            pass
+        return exact_wood
 
     def analyze_all_parallel(
         self,
@@ -498,18 +524,27 @@ class AIPromptServiceV9(AIPromptServiceV8):
         fa: Dict[str, Any],
         fabric_label: str,
     ) -> str:
-        f_name = str(fa.get("name") or fabric_label or f_slot.get("filename") or "fabric swatch").strip()
-        f_col = str(fa.get("color_description") or "").strip()
-        f_tex = str(fa.get("texture_detail") or "").strip()
-        desc_bits = [b for b in (f_name, f_col, f_tex) if b]
-        f_desc = "; ".join(desc_bits)[:180]
-        return (
-            f'UPHOLSTERY (Image {f_slot["slot_index"]} "{f_slot["filename"]}" — {f_desc}): '
-            "Cover 100% of upholstered surfaces uniformly — ENTIRE frame/casco (outer & inner backrest, armrests, "
-            "side panels, skirt/base) AND all cushions — using the exact weave and thread colors of "
-            f'Image {f_slot["slot_index"]}. Scale the macro swatch down ~97% to real-world viewing distance '
-            "with crisp micro-weave detail and 0% tone/hue shift. Protect wood/metal legs and bases untouched."
-        )
+        from services.swatch_fidelity import analyze_swatch_exact, format_fabric_fidelity_en
+
+        eff_fa = dict(fa or {})
+        if not eff_fa.get("palette_summary") and f_slot.get("bytes"):
+            exact = analyze_swatch_exact(
+                f_slot.get("bytes"),
+                material_type="fabric",
+                sample_name=str(eff_fa.get("name") or fabric_label or f_slot.get("filename") or ""),
+            )
+            for k, v in exact.items():
+                if k not in eff_fa or not eff_fa.get(k):
+                    eff_fa[k] = v
+                elif k in ("palette_summary", "mean_hex", "mean_rgb", "palette_hex", "pattern_kind", "has_visible_pattern"):
+                    eff_fa[k] = v
+            if exact.get("pattern_and_figures") and exact["pattern_and_figures"] not in str(eff_fa.get("pattern_and_figures") or ""):
+                eff_fa["pattern_and_figures"] = exact["pattern_and_figures"]
+            if exact.get("color_description") and exact.get("mean_hex") and exact["mean_hex"] not in str(eff_fa.get("color_description") or ""):
+                eff_fa["color_description"] = exact["color_description"]
+
+        slot_ref = f'Image {f_slot["slot_index"]} "{f_slot["filename"]}"'
+        return format_fabric_fidelity_en(slot_ref, eff_fa, fabric_label or f_slot.get("filename") or "")
 
     @staticmethod
     def _short_wood_block(
@@ -517,16 +552,27 @@ class AIPromptServiceV9(AIPromptServiceV8):
         wa: Dict[str, Any],
         wood_label: str,
     ) -> str:
-        w_name = str(wa.get("name") or wood_label or w_slot.get("filename") or "wood swatch").strip()
-        w_col = str(wa.get("color_description") or "").strip()
-        w_fin = str(wa.get("finish_type") or "").strip()
-        desc_bits = [b for b in (w_name, w_col, w_fin) if b]
-        w_desc = "; ".join(desc_bits)[:150]
-        return (
-            f'WOOD (Image {w_slot["slot_index"]} "{w_slot["filename"]}" — {w_desc}): '
-            f'Apply exact grain, color, and finish from Image {w_slot["slot_index"]} ONLY to wooden legs, frame, and base '
-            "(vertical grain on legs, horizontal on rails). Keep upholstery untouched."
-        )
+        from services.swatch_fidelity import analyze_swatch_exact, format_wood_fidelity_en
+
+        eff_wa = dict(wa or {})
+        if not eff_wa.get("palette_summary") and w_slot.get("bytes"):
+            exact = analyze_swatch_exact(
+                w_slot.get("bytes"),
+                material_type="wood",
+                sample_name=str(eff_wa.get("name") or wood_label or w_slot.get("filename") or ""),
+            )
+            for k, v in exact.items():
+                if k not in eff_wa or not eff_wa.get(k):
+                    eff_wa[k] = v
+                elif k in ("palette_summary", "mean_hex", "mean_rgb", "palette_hex", "pattern_kind", "has_visible_pattern"):
+                    eff_wa[k] = v
+            if exact.get("pattern_and_figures") and exact["pattern_and_figures"] not in str(eff_wa.get("pattern_and_figures") or ""):
+                eff_wa["pattern_and_figures"] = exact["pattern_and_figures"]
+            if exact.get("color_description") and exact.get("mean_hex") and exact["mean_hex"] not in str(eff_wa.get("color_description") or ""):
+                eff_wa["color_description"] = exact["color_description"]
+
+        slot_ref = f'Image {w_slot["slot_index"]} "{w_slot["filename"]}"'
+        return format_wood_fidelity_en(slot_ref, eff_wa, wood_label or w_slot.get("filename") or "")
 
     @staticmethod
     def _short_white_bg_line(is_white: bool) -> str:

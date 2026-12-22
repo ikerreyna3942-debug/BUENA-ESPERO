@@ -532,32 +532,34 @@ class WebMarcaPromptService:
         mat_override_en_parts: List[str] = []
         attach_slots: List[str] = [f"Fotos del mueble ({photo_count} foto(s) en cualquier orden)"]
         if has_fabric:
+            from services.swatch_fidelity import (
+                analyze_swatch_exact,
+                format_fabric_fidelity_en,
+                format_fabric_fidelity_es,
+            )
+
             f_ref = fabric_filename or clean_fabric or "Muestra de tela"
             attach_slots.append(f"Muestra de TELA: {f_ref}")
-            mat_override_es_parts.append(
-                f"CAMBIO DE TELA ACTIVO ({clean_fabric or f_ref}): Retapiza 100% UNIFORMEMENTE TODO EL CASCO TAPIZADO "
-                "(respaldo exterior e interior, descansabrazos, laterales, faldón/base) y TODOS los cojines con la muestra "
-                "de tela adjunta en micro-escala real (~97% reducción de macro a distancia real) y 0% cambio de tono; "
-                "protege estrictamente patas/bases de madera o metal (cero tinte sobre madera/metal) y nunca dejes tela en el fondo."
-            )
+            f_exact = analyze_swatch_exact(fabric_bytes, material_type="fabric", sample_name=clean_fabric or f_ref)
+            mat_override_es_parts.append(format_fabric_fidelity_es(f_ref, f_exact, clean_fabric or f_ref))
             mat_override_en_parts.append(
-                f"OPTIONAL FABRIC REPLACEMENT ACTIVE ({clean_fabric or f_ref}): Re-upholster 100% UNIFORMLY across "
-                "THE ENTIRE UPHOLSTERED SHELL (outer/inner backrest, arms, side panels, apron/base) AND ALL cushions using "
-                "the attached fabric swatch at true 1:1 physical micro-scale (~97% macro-to-furniture reduction, 0% tone shift). "
-                "STRICTLY PROTECT all wooden/metal legs and frames with zero bleed."
+                f"OPTIONAL FABRIC REPLACEMENT ACTIVE ({clean_fabric or f_ref}): "
+                + format_fabric_fidelity_en(f'attached fabric swatch "{f_ref}"', f_exact, clean_fabric or f_ref)
             )
         if has_wood:
+            from services.swatch_fidelity import (
+                analyze_swatch_exact,
+                format_wood_fidelity_en,
+                format_wood_fidelity_es,
+            )
+
             w_ref = wood_filename or clean_wood or "Muestra de madera"
             attach_slots.append(f"Muestra de MADERA: {w_ref}")
-            mat_override_es_parts.append(
-                f"CAMBIO DE MADERA ACTIVO ({clean_wood or w_ref}): Aplica fielmente la veta natural, tono y acabado "
-                "mate/satinado de la muestra de madera adjunta en todas las piezas de madera (patas, estructura, cubierta, base), "
-                "protegiendo 100% las áreas tapizadas."
-            )
+            w_exact = analyze_swatch_exact(wood_bytes, material_type="wood", sample_name=clean_wood or w_ref)
+            mat_override_es_parts.append(format_wood_fidelity_es(w_ref, w_exact, clean_wood or w_ref))
             mat_override_en_parts.append(
-                f"OPTIONAL WOOD REPLACEMENT ACTIVE ({clean_wood or w_ref}): Apply the exact wood grain direction, tone, and "
-                "matte/satin finish from the attached wood swatch uniformly to ALL wooden surfaces/legs/frames, strictly "
-                "protecting upholstered parts."
+                f"OPTIONAL WOOD REPLACEMENT ACTIVE ({clean_wood or w_ref}): "
+                + format_wood_fidelity_en(f'attached wood swatch "{w_ref}"', w_exact, clean_wood or w_ref)
             )
 
         mat_override_es = ("\n- " + "\n- ".join(mat_override_es_parts)) if mat_override_es_parts else ""

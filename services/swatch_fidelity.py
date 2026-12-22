@@ -1,0 +1,610 @@
+"""
+Análisis determinista de píxeles reales (boost = 0.0, 0% cambio de tono) para muestras de
+TELA y MADERA — sin requerir GEMINI_API_KEY.
+
+Extrae directamente de los píxeles de la foto original:
+  1. Paleta cromática exacta en HEX y RGB (tono dominante + hilos/vetas secundarias + luces/valles)
+     sin aclarar artificialmente ni alterar el balance de color.
+  2. Detección geométrica de líneas, rayas, cuadros, espigas, figuras 3D/jacquard y dirección de
+     vetas de madera (anisotropía horizontal/vertical, varianza de perfiles 1D y contraste local).
+  3. Regla inteligente de escala:
+       - Tela de micro-tejido liso/jaspeado -> reducción ~97% de macro a distancia real.
+       - Tela con líneas, rayas o figuras visibles -> conserva intacto el dibujo, dirección,
+         ritmo y contraste multitono a escala real del mueble (sin borrar ni aplanar figuras).
+       - Madera -> conserva vetas, líneas, figuras/catedrales, poros, brillo y tono HEX exacto
+         (0% desplazamiento hacia naranja/amarillo/gris).
+"""
+
+from __future__ import annotations
+
+import io
+import os
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+from PIL import Image, ImageOps
+
+
+_FABRIC_PATTERN_KEYWORDS = (
+    "raya", "rayas", "stripe", "striped", "linea", "lineas", "línea", "líneas",
+    "cuadro", "cuadros", "plaid", "check", "tartan", "espiga", "herringbone",
+    "chevron", "zigzag", "rombo", "rombos", "diamond", "jacquard", "brocado",
+    "damasco", "damask", "flor", "floral", "geom", "canal", "corduroy", "pana",
+    "acanalado", "ribbed", "pata de gallo", "houndstooth", "tweed", "trama",
+    "boucle", "bouclé", "chenille", "tejido", "trenzado",
+)
+
+_FABRIC_STRIPE_KEYWORDS = (
+    "raya", "rayas", "stripe", "striped", "linea", "lineas", "línea", "líneas",
+    "canal", "corduroy", "pana", "acanalado", "ribbed",
+)
+
+_FABRIC_GEOM_KEYWORDS = (
+    "cuadro", "cuadros", "plaid", "check", "tartan", "espiga", "herringbone",
+    "chevron", "zigzag", "rombo", "rombos", "diamond", "jacquard", "brocado",
+    "damasco", "damask", "flor", "floral", "geom", "pata de gallo", "houndstooth",
+)
+
+_WOOD_CATHEDRAL_KEYWORDS = (
+    "parota", "nogal", "walnut", "rosa morada", "tzalam", "encino", "oak",
+    "teca", "teak", "fresno", "ash", "cedro", "caoba", "huanacaxtle", "olmo",
+    "marmol", "mármol", "travertino", "bejuco", "ratan", "ratán",
+)
+
+
+def _rgb_to_hex(rgb: Tuple[int, int, int]) -> str:
+    r, g, b = (max(0, min(255, int(round(c)))) for c in rgb)
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _describe_rgb_name(rgb: Tuple[int, int, int], *, is_wood: bool = False) -> str:
+    r, g, b = (int(round(c)) for c in rgb)
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+    mx, mn = max(r, g, b), min(r, g, b)
+    sat = (mx - mn) / max(1.0, float(mx))
+
+    if is_wood:
+        if luma < 52:
+            return "deep dark espresso brown"
+        if luma < 85:
+            return "dark walnut brown" if r >= b + 8 else "dark charcoal-stained wood"
+        if luma < 125:
+            if r - b > 30 and g > b + 12:
+                return "medium warm chestnut-walnut brown"
+            if r - b > 15:
+                return "medium natural walnut-taupe wood"
+            return "smoky grey-brown wood"
+        if luma < 170:
+            if r - b > 35:
+                return "warm honey-amber parota wood"
+            if r - b > 16:
+                return "warm natural oak-beige wood"
+            return "weathered greige-ash wood"
+        if r - b > 18:
+            return "pale natural blond oak"
+        return "bleached pale ivory-ash wood"
+
+    if sat < 0.10:
+        if luma > 228:
+            return "pure bright ivory-white"
+        if luma > 195:
+            return "soft warm off-white" if r >= b + 3 else "cool light alabaster"
+        if luma > 150:
+            return "light neutral grey" if abs(r - b) <= 6 else ("warm stone greige" if r > b else "cool silver grey")
+        if luma > 100:
+            return "medium neutral grey" if abs(r - b) <= 6 else ("warm taupe-grey" if r > b else "cool slate grey")
+        if luma > 55:
+            return "deep charcoal grey"
+        return "jet charcoal-black"
+
+    if r >= g >= b:
+        if luma > 205:
+            return "warm cream ivory"
+        if luma > 165:
+            return "warm oatmeal sand beige" if sat < 0.28 else "warm honey apricot"
+        if luma > 115:
+            return "warm camel-taupe" if g - b > 12 else "warm terracotta-rose"
+        if luma > 68:
+            return "rich cognac-terracotta" if sat > 0.38 else "warm cocoa brown"
+        return "deep espresso brown"
+    if r >= b and r >= g:
+        if luma > 165:
+            return "soft blush-mauve"
+        if luma > 95:
+            return "muted rose-burgundy"
+        return "deep wine-burgundy"
+    if g >= r and g >= b:
+        if luma > 175:
+            return "pale sage mist"
+        if luma > 110:
+            return "muted olive-sage green"
+        return "deep forest-emerald green"
+    # Blue-dominant
+    if luma > 175:
+        return "pale powder sky blue"
+    if luma > 110:
+        return "muted denim-slate blue"
+    return "deep navy-indigo blue"
+
+
+def _crop_swatch_rgb(sample_bytes: bytes) -> Optional[Image.Image]:
+    """Abre y recorta limpiamente el interior real de la muestra (sin bordes blancos ni boost de brillo)."""
+    if not sample_bytes or len(sample_bytes) < 32:
+        return None
+    try:
+        from services.fabric_composer_v8 import extract_clean_swatch_roi_v8
+
+        roi = extract_clean_swatch_roi_v8(bytes(sample_bytes))
+        if roi is not None and getattr(roi, "crop", None) is not None:
+            return roi.crop.convert("RGB")
+    except Exception:
+        pass
+    try:
+        im = Image.open(io.BytesIO(bytes(sample_bytes)))
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        w, h = im.size
+        if w >= 20 and h >= 20:
+            mx = int(w * 0.08)
+            my = int(h * 0.08)
+            im = im.crop((mx, my, w - mx, h - my))
+        return im
+    except Exception:
+        return None
+
+
+def _extract_palette_bands(arr_rgb: np.ndarray, *, is_wood: bool, max_bands: int = 4) -> List[Dict[str, Any]]:
+    """Extrae hasta 4 bandas cromáticas exactas (HEX + RGB + %) directamente de píxeles reales sin alterar color."""
+    flat = arr_rgb.reshape(-1, 3).astype(np.float32)
+    if flat.size == 0:
+        return []
+
+    luma = 0.299 * flat[:, 0] + 0.587 * flat[:, 1] + 0.114 * flat[:, 2]
+    # Cuantizar en percentiles de luminancia + agrupación simple por distancia RGB para preservar tonos contrastantes reales
+    pil_small = Image.fromarray(arr_rgb.astype(np.uint8), mode="RGB").resize(
+        (min(140, arr_rgb.shape[1]), min(140, arr_rgb.shape[0])),
+        Image.Resampling.BILINEAR,
+    )
+    quant = pil_small.quantize(colors=6, method=Image.Quantize.MEDIANCUT)
+    pal = quant.getpalette() or []
+    counts = quant.getcolors() or []
+    total_px = float(sum(c for c, _ in counts)) or 1.0
+
+    raw_clusters: List[Dict[str, Any]] = []
+    for cnt, idx in sorted(counts, key=lambda x: x[0], reverse=True):
+        base = idx * 3
+        if base + 2 >= len(pal):
+            continue
+        rgb = (int(pal[base]), int(pal[base + 1]), int(pal[base + 2]))
+        pct = round((cnt / total_px) * 100.0, 1)
+        if pct < 2.5 and raw_clusters:
+            continue
+        # Fusionar bandas casi idénticas (distancia euclidiana RGB < 16) para dejar colores realmente distintos
+        merged_flag = False
+        for existing in raw_clusters:
+            er, eg, eb = existing["rgb"]
+            dist = ((rgb[0] - er) ** 2 + (rgb[1] - eg) ** 2 + (rgb[2] - eb) ** 2) ** 0.5
+            if dist < 16.0:
+                existing["share_pct"] = round(existing["share_pct"] + pct, 1)
+                merged_flag = True
+                break
+        if not merged_flag:
+            raw_clusters.append({
+                "rgb": rgb,
+                "hex": _rgb_to_hex(rgb),
+                "share_pct": pct,
+                "name": _describe_rgb_name(rgb, is_wood=is_wood),
+                "luma": round(0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2], 1),
+            })
+
+    if not raw_clusters:
+        med = tuple(int(round(v)) for v in np.median(flat, axis=0))
+        raw_clusters.append({
+            "rgb": med,
+            "hex": _rgb_to_hex(med),
+            "share_pct": 100.0,
+            "name": _describe_rgb_name(med, is_wood=is_wood),
+            "luma": float(np.median(luma)),
+        })
+
+    # Re-ordenar por área y conservar los 4 tonos principales (más el tono extremo más oscuro/claro si aporta líneas/vetas)
+    raw_clusters.sort(key=lambda b: b["share_pct"], reverse=True)
+    selected = raw_clusters[:max_bands]
+    # Normalizar suma aproximada a 100%
+    tot_sel = sum(b["share_pct"] for b in selected) or 100.0
+    for b in selected:
+        b["share_pct"] = round((b["share_pct"] / tot_sel) * 100.0, 1)
+    return selected
+
+
+def _analyze_structure_metrics(arr_rgb: np.ndarray) -> Dict[str, float]:
+    """Mide direccionalidad de líneas/vetas (H vs V), contraste de figuras y micro-relieve sobre luminancia real."""
+    gray = (
+        0.299 * arr_rgb[:, :, 0].astype(np.float32)
+        + 0.587 * arr_rgb[:, :, 1].astype(np.float32)
+        + 0.114 * arr_rgb[:, :, 2].astype(np.float32)
+    )
+    h, w = gray.shape
+    if h < 8 or w < 8:
+        return {
+            "gx": 0.0,
+            "gy": 0.0,
+            "anisotropy": 1.0,
+            "row_std": 0.0,
+            "col_std": 0.0,
+            "global_std": 0.0,
+            "p95_p05": 0.0,
+            "local_energy": 0.0,
+        }
+
+    dx = np.abs(np.diff(gray, axis=1))
+    dy = np.abs(np.diff(gray, axis=0))
+    gx = float(np.mean(dx))
+    gy = float(np.mean(dy))
+    row_profile = np.mean(gray, axis=1)
+    col_profile = np.mean(gray, axis=0)
+    row_std = float(np.std(row_profile))
+    col_std = float(np.std(col_profile))
+    global_std = float(np.std(gray))
+    p95_p05 = float(np.percentile(gray, 95) - np.percentile(gray, 5))
+    anisotropy = (max(gx, gy) + 0.5) / (min(gx, gy) + 0.5)
+
+    # Mide si el patrón tiene bloques/figuras macro (comparando downscale 16x16 vs varianza total)
+    small = np.array(
+        Image.fromarray(np.clip(gray, 0, 255).astype(np.uint8), mode="L").resize((24, 24), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
+    macro_std = float(np.std(small))
+
+    return {
+        "gx": round(gx, 2),
+        "gy": round(gy, 2),
+        "anisotropy": round(anisotropy, 2),
+        "row_std": round(row_std, 2),
+        "col_std": round(col_std, 2),
+        "global_std": round(global_std, 2),
+        "macro_std": round(macro_std, 2),
+        "p95_p05": round(p95_p05, 2),
+        "local_energy": round(gx + gy, 2),
+    }
+
+
+def analyze_swatch_exact(
+    sample_bytes: Optional[bytes],
+    *,
+    material_type: str = "fabric",
+    sample_name: str = "",
+) -> Dict[str, Any]:
+    """
+    Analiza exactamente los píxeles de una muestra de TELA o MADERA con boost=0.0 (0% cambio de tono).
+    Funciona 100% offline/local (sin GEMINI_API_KEY) y nunca aplana líneas, figuras ni vetas.
+    """
+    mtype_norm = "wood" if any(k in (material_type or "").lower() for k in ("wood", "madera", "acabad", "timber")) else "fabric"
+    clean_name = os.path.splitext(str(sample_name or "").strip())[0].replace("_", " ").strip()
+    if not clean_name:
+        clean_name = "Muestra de madera" if mtype_norm == "wood" else "Muestra de tela"
+    name_low = clean_name.lower()
+
+    crop = _crop_swatch_rgb(sample_bytes) if sample_bytes else None
+    if crop is None:
+        if mtype_norm == "wood":
+            return {
+                "name": clean_name,
+                "material_type": "wood",
+                "mean_hex": "",
+                "mean_rgb": None,
+                "palette_hex": [],
+                "palette_bands": [],
+                "palette_summary": "",
+                "color_description": "exact original stain tone & dark veins (0% shift)",
+                "texture_detail": "natural continuous wood grain lines, figures & pores",
+                "pattern_and_figures": "exact wood grain lines, dark streaks, cathedral figures & pores",
+                "has_visible_pattern": True,
+                "pattern_kind": "wood_cathedral_grain",
+                "finish_type": "Natural satin-matte",
+            }
+        return {
+            "name": clean_name,
+            "material_type": "fabric",
+            "mean_hex": "",
+            "mean_rgb": None,
+            "palette_hex": [],
+            "palette_bands": [],
+            "palette_summary": "",
+            "color_description": "exact original hue & multi-tone threads (0% shift)",
+            "texture_detail": "exact woven fiber texture & relief from swatch",
+            "pattern_and_figures": "exact lines, stripes, motifs & thread weave from swatch",
+            "has_visible_pattern": any(k in name_low for k in _FABRIC_PATTERN_KEYWORDS),
+            "pattern_kind": "micro_weave",
+            "finish_type": "Natural matte textile",
+        }
+
+    # Redimensionar a máximo 256px para análisis determinista en <15ms sin perder líneas ni micro-textura
+    w0, h0 = crop.size
+    if max(w0, h0) > 256:
+        ratio = 256.0 / float(max(w0, h0))
+        work = crop.resize((max(16, int(w0 * ratio)), max(16, int(h0 * ratio))), Image.Resampling.LANCZOS)
+    else:
+        work = crop
+
+    arr = np.asarray(work, dtype=np.uint8)
+    is_wood = mtype_norm == "wood"
+    bands = _extract_palette_bands(arr, is_wood=is_wood, max_bands=4)
+    metrics = _analyze_structure_metrics(arr)
+
+    mean_rgb = tuple(int(round(v)) for v in np.mean(arr.reshape(-1, 3), axis=0))
+    mean_hex = _rgb_to_hex(mean_rgb)
+    palette_hex = [b["hex"] for b in bands]
+    palette_parts = [
+        f"{b['hex']} ({b['name']}, {int(round(b['share_pct']))}%)"
+        for b in bands
+    ]
+    palette_summary = ", ".join(palette_parts)
+
+    # Detección cromática multitono real (distancia máxima RGB entre bandas >= 28)
+    max_band_dist = 0.0
+    for i in range(len(bands)):
+        for j in range(i + 1, len(bands)):
+            r1, g1, b1 = bands[i]["rgb"]
+            r2, g2, b2 = bands[j]["rgb"]
+            d = ((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2) ** 0.5
+            if d > max_band_dist:
+                max_band_dist = d
+
+    if is_wood:
+        # Clasificación de vetas y figuras en madera
+        gx, gy = metrics["gx"], metrics["gy"]
+        row_std, col_std = metrics["row_std"], metrics["col_std"]
+        p_span = metrics["p95_p05"]
+        macro_std = metrics["macro_std"]
+
+        if p_span >= 45 or max_band_dist >= 48:
+            grain_intensity = "bold, high-contrast organic dark grain veins and tonal streaks"
+        elif p_span >= 22 or max_band_dist >= 26:
+            grain_intensity = "clearly visible natural wood grain lines and tonal banding"
+        else:
+            grain_intensity = "fine subtle wood grain lines and delicate natural pores"
+
+        if (col_std > row_std * 1.45 and col_std >= 7.0) or (gx > gy * 1.38):
+            pattern_kind = "wood_linear_grain"
+            grain_fig = (
+                f"distinct longitudinal vertical grain lines and parallel fiber veins ({grain_intensity}); "
+                "reproduce EVERY dark grain line, tonal streak, and pore flow faithfully (vertical on legs, horizontal on rails/aprons)"
+            )
+        elif (row_std > col_std * 1.45 and row_std >= 7.0) or (gy > gx * 1.38):
+            pattern_kind = "wood_linear_grain"
+            grain_fig = (
+                f"distinct linear parallel grain striations and fiber bands ({grain_intensity}); "
+                "reproduce EVERY grain line, tonal streak, and pore structure faithfully aligned anatomically to each wooden part"
+            )
+        elif macro_std >= 14.0 or any(k in name_low for k in _WOOD_CATHEDRAL_KEYWORDS):
+            pattern_kind = "wood_cathedral_grain"
+            grain_fig = (
+                f"rich organic cathedral arches, wavy curved grain figures, natural knots, and multi-tone vein bands ({grain_intensity}); "
+                "NEVER smooth or flatten into uniform solid brown paint"
+            )
+        else:
+            pattern_kind = "wood_fine_grain"
+            grain_fig = (
+                f"authentic fine wood grain flow, micro-pores, and subtle natural tonal variation ({grain_intensity}); "
+                "NEVER flatten into plastic or solid painted color"
+            )
+
+        # Estimación de brillo/acabado
+        high_spec = float(np.mean(arr > 238))
+        if any(k in name_low for k in ("brill", "gloss", "laca brillo")):
+            finish = "Glossy lacquer finish"
+        elif any(k in name_low for k in ("mate", "matte", "natural", "crudo", "raw")):
+            finish = "Natural dead-matte / low-sheen wood finish"
+        elif high_spec > 0.08:
+            finish = "Semi-gloss satin wood lacquer"
+        else:
+            finish = "Natural satin-matte wood finish"
+
+        darkest = min(bands, key=lambda b: b["luma"])
+        lightest = max(bands, key=lambda b: b["luma"])
+        color_desc = (
+            f"exact real wood palette centered at {mean_hex} ({_describe_rgb_name(mean_rgb, is_wood=True)}): "
+            f"{palette_summary}; grain veins at {darkest['hex']} and warm wood highlights at {lightest['hex']} "
+            "(0% yellowing, 0% orange shift, 0% darkening)"
+        )
+        return {
+            "name": clean_name,
+            "material_type": "wood",
+            "mean_hex": mean_hex,
+            "mean_rgb": mean_rgb,
+            "palette_hex": palette_hex,
+            "palette_bands": bands,
+            "palette_summary": palette_summary,
+            "color_description": color_desc,
+            "texture_detail": f"{grain_fig}; {finish}",
+            "pattern_and_figures": grain_fig,
+            "has_visible_pattern": True,
+            "pattern_kind": pattern_kind,
+            "finish_type": finish,
+            "metrics": metrics,
+        }
+
+    # --- TELA / TAPICERÍA ---
+    gx, gy = metrics["gx"], metrics["gy"]
+    row_std, col_std = metrics["row_std"], metrics["col_std"]
+    macro_std = metrics["macro_std"]
+    p_span = metrics["p95_p05"]
+    local_e = metrics["local_energy"]
+
+    kw_stripe = any(k in name_low for k in _FABRIC_STRIPE_KEYWORDS)
+    kw_geom = any(k in name_low for k in _FABRIC_GEOM_KEYWORDS)
+
+    # Clasificar líneas/rayas vs figuras geométricas/jacquard vs relieve/micro-tejido
+    if (col_std >= 11.0 and col_std > row_std * 1.55) or (kw_stripe and col_std >= row_std):
+        pattern_kind = "stripes_vertical"
+        has_visible_pattern = True
+        pat_desc = (
+            "VISIBLE VERTICAL STRIPES / PARALLEL RIBBED LINES — preserve 100% of every vertical stripe, "
+            "line spacing, width rhythm, and exact alternating thread colors across backrest, seat, arms, and base; "
+            "NEVER blur, erase, or compress stripes into a flat solid color"
+        )
+        tex_desc = (
+            "crisp directional vertical ribbed/striped woven upholstery with visible linear channels and multi-tone yarn threads"
+        )
+    elif (row_std >= 11.0 and row_std > col_std * 1.55) or (kw_stripe and row_std > col_std):
+        pattern_kind = "stripes_horizontal"
+        has_visible_pattern = True
+        pat_desc = (
+            "VISIBLE HORIZONTAL STRIPES / PARALLEL LINEAR BANDS — preserve 100% of every horizontal line, "
+            "stripe spacing, and exact alternating thread colors continuously across all cushions and shell; "
+            "NEVER blur, erase, or compress stripes into a flat solid color"
+        )
+        tex_desc = (
+            "crisp directional horizontal striped/banded woven upholstery with visible linear motif and yarn depth"
+        )
+    elif (
+        (row_std >= 9.0 and col_std >= 9.0 and macro_std >= 13.0)
+        or (macro_std >= 18.0 and max_band_dist >= 36.0)
+        or kw_geom
+    ):
+        pattern_kind = "geometric_figures"
+        has_visible_pattern = True
+        pat_desc = (
+            "VISIBLE GEOMETRIC / JACQUARD FIGURES & WOVEN MOTIFS — preserve 100% of the exact figure shapes, "
+            "lines, symmetry, repeat rhythm, raised relief, and multi-tone thread contrast from the swatch; "
+            "NEVER flatten, wash out, or turn the patterned figures into a plain solid color"
+        )
+        tex_desc = (
+            "pronounced multi-tone woven figures/jacquard pattern with crisp raised yarn relief and recessed weave valleys"
+        )
+    elif (max_band_dist >= 34.0 and p_span >= 40.0) or (local_e >= 24.0 and macro_std >= 10.0):
+        pattern_kind = "jacquard_relief"
+        has_visible_pattern = True
+        pat_desc = (
+            "VISIBLE MULTI-TONE WOVEN TEXTURE / 3D RELIEF FIGURES (bouclé/tweed/slub/heathered weave) — "
+            "preserve 100% of the visible yarn speckles, raised nubs/loops, directional weave lines, and multi-tone thread contrast; "
+            "NEVER smooth into flat solid color"
+        )
+        tex_desc = (
+            "tactile 3D multi-tone textured upholstery weave with distinct raised yarn loops/slubs and contrasting recessed threads"
+        )
+    else:
+        pattern_kind = "micro_weave"
+        has_visible_pattern = False
+        pat_desc = (
+            "fine uniform micro-weave textile preserving exact warp/weft thread structure and subtle tonal variation "
+            "(NEVER plastic/smooth flat paint)"
+        )
+        tex_desc = "fine dense woven upholstery micro-texture with crisp realistic thread fibers and natural fabric depth"
+
+    color_desc = (
+        f"exact real fabric color palette centered at {mean_hex} ({_describe_rgb_name(mean_rgb, is_wood=False)}): "
+        f"{palette_summary} (STRICT 0% color/hue/brightness shift — match exact swatch RGB/HEX)"
+    )
+
+    return {
+        "name": clean_name,
+        "material_type": "fabric",
+        "mean_hex": mean_hex,
+        "mean_rgb": mean_rgb,
+        "palette_hex": palette_hex,
+        "palette_bands": bands,
+        "palette_summary": palette_summary,
+        "color_description": color_desc,
+        "texture_detail": tex_desc,
+        "pattern_and_figures": pat_desc,
+        "has_visible_pattern": has_visible_pattern,
+        "pattern_kind": pattern_kind,
+        "finish_type": "Natural matte woven textile",
+        "metrics": metrics,
+    }
+
+
+def format_fabric_fidelity_en(slot_ref: str, fa: Dict[str, Any], label: str = "") -> str:
+    """Construye el bloque compacto de tapicería en inglés con paleta HEX/RGB exacta, figuras/líneas y escala inteligente."""
+    f_name = str(fa.get("name") or label or "fabric swatch").strip()
+    pal = str(fa.get("palette_summary") or "").strip()
+    f_col = str(fa.get("color_description") or "").strip()
+    f_tex = str(fa.get("texture_detail") or "").strip()
+    f_pat = str(fa.get("pattern_and_figures") or "").strip()
+    has_pat = bool(fa.get("has_visible_pattern"))
+    pat_kind = str(fa.get("pattern_kind") or "micro_weave")
+
+    color_clause = f"COLOR: {pal}" if pal else f"COLOR: {f_col or '0% hue/tone shift'}"
+    pattern_clause = f" | LINES/FIGURES: {f_pat}" if f_pat else (f" | TEXTURE: {f_tex}" if f_tex else "")
+
+    if has_pat and pat_kind in ("stripes_vertical", "stripes_horizontal", "geometric_figures"):
+        scale_clause = "DO NOT crush or erase the lines/stripes/figures; keep every line & figure crisp at real scale."
+    elif has_pat:
+        scale_clause = "Scale macro ~90%–94% keeping 3D weave relief & multi-tone yarns crisp (never flat solid)."
+    else:
+        scale_clause = "Scale macro ~97% to real viewing distance with crisp micro-weave threads (never flat solid)."
+
+    return (
+        f"UPHOLSTERY ({slot_ref} — {f_name}): Cover 100% shell/casco & cushions. "
+        f"{color_clause}{pattern_clause}. {scale_clause} 0% color shift; keep wood/metal legs untouched."
+    )
+
+
+def format_fabric_fidelity_es(ref_name: str, fa: Dict[str, Any], label: str = "") -> str:
+    """Construye el bloque de tapicería en español con paleta HEX/RGB exacta, figuras/líneas y escala inteligente."""
+    f_name = str(fa.get("name") or label or ref_name or "Muestra de tela").strip()
+    pal = str(fa.get("palette_summary") or "").strip()
+    mean_hex = str(fa.get("mean_hex") or "").strip()
+    f_pat = str(fa.get("pattern_and_figures") or "").strip()
+    has_pat = bool(fa.get("has_visible_pattern"))
+    pat_kind = str(fa.get("pattern_kind") or "micro_weave")
+
+    pal_txt = f" Paleta real exacta medida de la muestra (0% cambio de color/tono): {pal}." if pal else (
+        f" Tono exacto {mean_hex} (0% cambio de color)." if mean_hex else " 0% cambio de tono respecto a la muestra."
+    )
+    if has_pat and pat_kind in ("stripes_vertical", "stripes_horizontal", "geometric_figures"):
+        scale_es = (
+            f" LÍNEAS Y FIGURAS VISIBLES OBLIGATORIAS: conserva 100% visibles y nítidas todas las rayas, líneas, figuras, "
+            f"relieve y contraste multitono de la muestra ({f_pat}) a escala real del mueble — PROHIBIDO borrar, difuminar o aplanar las líneas/figuras a un color liso."
+        )
+    elif has_pat:
+        scale_es = (
+            f" TEXTURA Y RELIEVE MULTITONO: conserva 100% la textura 3D, vetas/hilos y matices de la muestra ({f_pat}) "
+            "a escala realista del mueble (~90%–95% reducción de macro) sin aplanarla a color sólido."
+        )
+    else:
+        scale_es = (
+            " MICRO-ESCALA REAL: aplica micro-escala realista (~97% reducción de macro a distancia real) manteniendo nítido el tejido de hilos sin aplanar a color liso."
+        )
+
+    return (
+        f"CAMBIO DE TELA ACTIVO ({f_name}): Retapiza 100% UNIFORMEMENTE TODO EL CASCO TAPIZADO "
+        "(respaldo exterior e interior, descansabrazos, laterales, faldón/base) y TODOS los cojines con la muestra de tela adjunta."
+        f"{pal_txt}{scale_es} Protege estrictamente patas/bases de madera o metal (cero tinte sobre madera/metal) y nunca dejes tela en el fondo."
+    )
+
+
+def format_wood_fidelity_en(slot_ref: str, wa: Dict[str, Any], label: str = "") -> str:
+    """Construye el bloque compacto de madera en inglés con paleta HEX/RGB exacta, líneas/vetas/catedrales y acabado."""
+    w_name = str(wa.get("name") or label or "wood swatch").strip()
+    pal = str(wa.get("palette_summary") or "").strip()
+    w_col = str(wa.get("color_description") or "").strip()
+    w_pat = str(wa.get("pattern_and_figures") or wa.get("texture_detail") or "").strip()
+    w_fin = str(wa.get("finish_type") or "").strip()
+
+    color_clause = f"COLOR: {pal}" if pal else f"COLOR: {w_col or '0% tone/orange shift'}"
+    grain_clause = f" | GRAIN LINES, FIGURES & TEXTURE: {w_pat}" if w_pat else ""
+    fin_clause = f" | FINISH: {w_fin}" if w_fin else ""
+
+    return (
+        f"WOOD ({slot_ref} — {w_name}): Wooden legs/frame/base ONLY (vertical on legs, horizontal on rails). "
+        f"{color_clause}{grain_clause}{fin_clause}. 0% tone shift; never flat brown; keep upholstery untouched."
+    )
+
+
+def format_wood_fidelity_es(ref_name: str, wa: Dict[str, Any], label: str = "") -> str:
+    """Construye el bloque de madera en español con paleta HEX/RGB exacta, líneas/vetas/figuras y acabado."""
+    w_name = str(wa.get("name") or label or ref_name or "Muestra de madera").strip()
+    pal = str(wa.get("palette_summary") or "").strip()
+    w_pat = str(wa.get("pattern_and_figures") or wa.get("texture_detail") or "").strip()
+    w_fin = str(wa.get("finish_type") or "acabado mate/satinado natural").strip()
+
+    pal_txt = f" Paleta real exacta de la madera (0% cambio de tono ni amarillamiento/naranja): {pal}." if pal else " 0% cambio de tono respecto a la muestra."
+    grain_txt = f" VETAS, LÍNEAS Y FIGURAS OBLIGATORIAS: reproduce fielmente las vetas oscuras, líneas, figuras/catedrales y poros reales ({w_pat}) con {w_fin} — PROHIBIDO suavizar o aplanar a café liso." if w_pat else ""
+
+    return (
+        f"CAMBIO DE MADERA ACTIVO ({w_name}): Aplica fielmente el tono exacto, dirección anatómica de veta (vertical en patas, horizontal en travesaños/cubiertas) "
+        f"y textura de la muestra de madera adjunta en todas las piezas de madera.{pal_txt}{grain_txt} "
+        "Protege 100% las áreas tapizadas."
+    )

@@ -88,6 +88,7 @@ hiddenimports = [
     "services.sheets_service",
     "services.comment_integrator",
     "services.gemini_runtime",
+    "services.swatch_fidelity",
     "services.fabric_composer_v8",
     "services.ai_prompt_service_v9",
     "services.video_prompt_service",

@@ -464,22 +464,28 @@ class WebPromptService:
         material_clauses: List[str] = []
         attach_slots: List[str] = [f"Fotos del mueble ({photo_count} foto(s) en cualquier orden)"]
         if has_fabric:
+            from services.swatch_fidelity import analyze_swatch_exact, format_fabric_fidelity_en
+
             f_ref = fabric_filename or clean_fabric or "Muestra de tela"
             attach_slots.append(f"Muestra de TELA: {f_ref}")
+            f_exact = analyze_swatch_exact(fabric_bytes, material_type="fabric", sample_name=clean_fabric or f_ref)
+            f_detail = format_fabric_fidelity_en(f'attached fabric swatch "{f_ref}"', f_exact, clean_fabric or f_ref)
             material_clauses.append(
                 f"OPTIONAL FABRIC REPLACEMENT ACTIVE ({clean_fabric or f_ref}): Re-upholster 100% UNIFORMLY across "
                 "THE ENTIRE UPHOLSTERED SHELL (EL CASCO COMPLETO: outer/inner backrest, armrests, side panels, base/apron) "
-                "AND ALL cushions using the attached fabric swatch. Apply true 1:1 physical micro-scale (~97% reduction "
-                "from macro swatch to real furniture distance) with 0% tone shift. STRICTLY PROTECT all wood/metal legs, "
-                "frames, and exposed bases (NEVER tint wood/metal with fabric). NEVER leave tiled fabric swatch in the background."
+                f"AND ALL cushions. {f_detail} STRICTLY PROTECT all wood/metal legs, frames, and exposed bases "
+                "(NEVER tint wood/metal with fabric). NEVER leave tiled fabric swatch in the background."
             )
         if has_wood:
+            from services.swatch_fidelity import analyze_swatch_exact, format_wood_fidelity_en
+
             w_ref = wood_filename or clean_wood or "Muestra de madera"
             attach_slots.append(f"Muestra de MADERA: {w_ref}")
+            w_exact = analyze_swatch_exact(wood_bytes, material_type="wood", sample_name=clean_wood or w_ref)
+            w_detail = format_wood_fidelity_en(f'attached wood swatch "{w_ref}"', w_exact, clean_wood or w_ref)
             material_clauses.append(
-                f"OPTIONAL WOOD REPLACEMENT ACTIVE ({clean_wood or w_ref}): Apply the exact wood species, natural grain "
-                "direction, tone, and satin/matte finish from the attached wood swatch uniformly to ALL wooden parts "
-                "(legs, frame, arms, base, surfaces). STRICTLY PROTECT all upholstered fabric/leather parts with zero color bleed."
+                f"OPTIONAL WOOD REPLACEMENT ACTIVE ({clean_wood or w_ref}): {w_detail} "
+                "STRICTLY PROTECT all upholstered fabric/leather parts with zero color bleed."
             )
         if not has_fabric and not has_wood:
             material_clauses.append(

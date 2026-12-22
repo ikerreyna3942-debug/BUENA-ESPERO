@@ -425,3 +425,151 @@ class TestTurntable(unittest.TestCase):
         res, err = generate_turntable(Bad(), b"x", "SOFA")
         self.assertIsNone(res)
         self.assertEqual(err, "boom")
+
+
+class TestSwatchFidelityV9(unittest.TestCase):
+    @staticmethod
+    def _make_striped_png(c1=(239, 236, 230), c2=(58, 56, 54), vertical=True) -> bytes:
+        import io
+        import numpy as np
+        from PIL import Image
+
+        arr = np.zeros((160, 160, 3), dtype=np.uint8)
+        for i in range(160):
+            col = c1 if ((i // 12) % 2 == 0) else c2
+            if vertical:
+                arr[:, i, :] = col
+            else:
+                arr[i, :, :] = col
+        buf = io.BytesIO()
+        Image.fromarray(arr, mode="RGB").save(buf, format="PNG")
+        return buf.getvalue()
+
+    @staticmethod
+    def _make_checker_png(c1=(180, 90, 60), c2=(240, 234, 224)) -> bytes:
+        import io
+        import numpy as np
+        from PIL import Image
+
+        arr = np.zeros((160, 160, 3), dtype=np.uint8)
+        for y in range(160):
+            for x in range(160):
+                arr[y, x, :] = c1 if (((x // 16) + (y // 16)) % 2 == 0) else c2
+        buf = io.BytesIO()
+        Image.fromarray(arr, mode="RGB").save(buf, format="PNG")
+        return buf.getvalue()
+
+    @staticmethod
+    def _make_solid_png(color=(210, 198, 184)) -> bytes:
+        import io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (120, 120), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    def test_exact_pixel_analyzer_preserves_hex_stripes_figures_and_wood_grain(self):
+        from services.swatch_fidelity import analyze_swatch_exact
+
+        # 1. Tela rayada vertical -> detecta líneas/rayas y ambos tonos HEX exactos sin boost
+        fab_striped = analyze_swatch_exact(self._make_striped_png(vertical=True), material_type="fabric", sample_name="Lino Rayas")
+        self.assertEqual(fab_striped["pattern_kind"], "stripes_vertical")
+        self.assertTrue(fab_striped["has_visible_pattern"])
+        self.assertIn("#EFECE6", fab_striped["palette_hex"])
+        self.assertIn("#3A3836", fab_striped["palette_hex"])
+
+        # 2. Tela figuras geométricas / cuadros -> detecta geometric_figures y ambos colores HEX
+        fab_geom = analyze_swatch_exact(self._make_checker_png(), material_type="fabric", sample_name="Jacquard Terracota")
+        self.assertEqual(fab_geom["pattern_kind"], "geometric_figures")
+        self.assertTrue(fab_geom["has_visible_pattern"])
+        self.assertIn("#B45A3C", fab_geom["palette_hex"])
+        self.assertIn("#F0EAE0", fab_geom["palette_hex"])
+
+        # 3. Tela micro-tejido liso -> color HEX exacto y micro_weave (usa 97%)
+        fab_solid = analyze_swatch_exact(self._make_solid_png((210, 198, 184)), material_type="fabric", sample_name="Beige Arena")
+        self.assertEqual(fab_solid["pattern_kind"], "micro_weave")
+        self.assertFalse(fab_solid["has_visible_pattern"])
+        self.assertEqual(fab_solid["mean_hex"], "#D2C6B8")
+
+        # 4. Madera con vetas oscuras -> detecta líneas/vetas y ambos HEX exactos
+        wood_grain = analyze_swatch_exact(
+            self._make_striped_png(c1=(139, 94, 60), c2=(62, 37, 20), vertical=True),
+            material_type="wood",
+            sample_name="Parota Natural",
+        )
+        self.assertEqual(wood_grain["pattern_kind"], "wood_linear_grain")
+        self.assertTrue(wood_grain["has_visible_pattern"])
+        self.assertIn("#8B5E3C", wood_grain["palette_hex"])
+        self.assertIn("#3E2514", wood_grain["palette_hex"])
+
+    def test_v9_pagina_and_web_prompts_include_exact_hex_and_preserve_stripes_and_wood_grain(self):
+        svc = AIPromptServiceV9()
+        furn = self._make_solid_png((180, 180, 180))
+        striped_fab = self._make_striped_png(vertical=True)
+        wood_sample = self._make_striped_png(c1=(139, 94, 60), c2=(62, 37, 20), vertical=True)
+
+        # V9 material dual: conserva líneas/rayas SIN aplastar con 97%, e incluye HEX exactos de tela y madera
+        pack = svc.build_v8_reference_pack(
+            mode="material",
+            material_mode="dual",
+            furniture_name="SILLON",
+            furniture_filenames=["sillon.png"],
+            furniture_bytes_list=[furn],
+            fabric_label="Rayas Crema",
+            fabric_filename="rayas.png",
+            fabric_bytes=striped_fab,
+            wood_label="Nogal Veteado",
+            wood_filename="nogal.png",
+            wood_bytes=wood_sample,
+        )
+        res = svc.build_prompts(
+            mode="material",
+            material_mode="dual",
+            furniture_name="SILLON",
+            fabric_label="Rayas Crema",
+            wood_label="Nogal Veteado",
+            precomputed_pack=pack,
+        )
+        p_v9 = res["master_ais"]
+        self.assertIn("#EFECE6", p_v9)
+        self.assertIn("#3A3836", p_v9)
+        self.assertIn("VERTICAL STRIPES", p_v9)
+        self.assertIn("DO NOT crush or erase the lines/stripes/figures", p_v9)
+        self.assertIn("#8B5E3C", p_v9)
+        self.assertIn("#3E2514", p_v9)
+        self.assertIn("GRAIN LINES, FIGURES & TEXTURE", p_v9)
+
+        # Página y Web también inyectan colores HEX reales, líneas y vetas
+        from services.web_prompt_service import web_prompt_service
+        from services.web_marca_prompt_service import web_marca_prompt_service
+
+        r_pag = web_prompt_service.build_web_pack(
+            [("sillon.png", furn)],
+            fabric_label="Rayas Crema",
+            fabric_filename="rayas.png",
+            fabric_bytes=striped_fab,
+            wood_label="Nogal Veteado",
+            wood_filename="nogal.png",
+            wood_bytes=wood_sample,
+            api_key="",
+        )
+        self.assertIn("#EFECE6", r_pag["master_prompt"])
+        self.assertIn("#8B5E3C", r_pag["master_prompt"])
+        self.assertIn("VERTICAL STRIPES", r_pag["master_prompt"])
+
+        r_web = web_marca_prompt_service.build_brand_web_prompts(
+            [("sillon.png", furn)],
+            brand_label="Skanor",
+            fabric_label="Rayas Crema",
+            fabric_filename="rayas.png",
+            fabric_bytes=striped_fab,
+            wood_label="Nogal Veteado",
+            wood_filename="nogal.png",
+            wood_bytes=wood_sample,
+            api_key="",
+        )
+        self.assertIn("#EFECE6", r_web["portada_prompt"])
+        self.assertIn("#8B5E3C", r_web["portada_prompt"])
+        self.assertIn("LÍNEAS Y FIGURAS VISIBLES OBLIGATORIAS", r_web["portada_prompt"])
+        self.assertIn("VETAS, LÍNEAS Y FIGURAS OBLIGATORIAS", r_web["portada_prompt"])
+
