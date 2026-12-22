@@ -202,6 +202,13 @@ class TestV9(unittest.TestCase):
         self.assertIn("~90%", p_keep)
         self.assertIn("0% ground/contact/drop shadows", p_keep)
         self.assertIn("crisp commercial sharpness", p_keep)
+        self.assertIn("SETTINGS: 4K", p_keep)
+        self.assertIn("8K ultra-HD medium-format studio optics", p_keep)
+        self.assertIn("5400K", p_keep)
+        self.assertIn("0% brightness/hue drift", p_keep)
+        self.assertIn("plastic smoothing", p_keep)
+        self.assertIn("white cutout halos", p_keep)
+        self.assertIn("open spaces between legs", p_keep)
 
         res_rot = svc.build_prompts(
             mode="extraer",
@@ -215,6 +222,8 @@ class TestV9(unittest.TestCase):
         self.assertIn("LEFT side of the IMAGE", p_rot)
         self.assertIn("0° roll", p_rot)
         self.assertIn("~90%", p_rot)
+        self.assertIn("SETTINGS: 4K", p_rot)
+        self.assertIn("8K ultra-HD medium-format studio optics", p_rot)
         self.assertIn("3/4 Derecha", res_rot["items"][0]["label"])
 
     def test_format_image_2054_white_v2_auto_frame_90_white_safety_16bit_and_speed(self):

@@ -585,8 +585,9 @@ class AIPromptServiceV9(AIPromptServiceV8):
         out_fname: str,
         needs_anchor: bool = False,
         preview_bytes: Optional[bytes] = None,
+        image_size_override: str = "",
     ) -> Dict[str, Any]:
-        header = build_nb3_directives(self.image_size, self.thinking_level)
+        header = build_nb3_directives(image_size_override or self.image_size, self.thinking_level)
         ais_full = header + prompt_body
         it: Dict[str, Any] = {
             "id": item_id,
@@ -922,28 +923,57 @@ class AIPromptServiceV9(AIPromptServiceV8):
             )
 
         elif mode == "extraer":
+            cam_ext = str(ma.get("camera_angle") or "").strip()
+            optics_ext = (
+                "8K ultra-HD medium-format studio optics (80mm f/11 focus stacking, neutral 5400K diffused lighting, "
+                "razor-sharp micro-weave, stitching, and organic wood grain; ZERO plastic smoothing, ZERO artificial sharpening halos)."
+            )
+            bg_ext = (
+                f"{self._short_white_bg_line(True)} "
+                "Pure #FFFFFF MUST pass cleanly through all open spaces between legs, armrests, slats, woven frames, "
+                "and tempered glass tops (zero trapped grey/room residue, zero white cutout halos along edges)."
+            )
             if rotate_to_34_right:
                 task_ext = (
-                    f"Extract ONLY the {furn_item} from Image 1 onto a pure solid white #FFFFFF catalog background, "
-                    f"restoring crisp commercial sharpness and re-orienting cleanly to {ORIENTATION_34_RIGHT_LINE}"
+                    f"Extract ONLY the {furn_item} ('{clean_base_name}') from Image 1 onto a pure solid white #FFFFFF catalog background, "
+                    f"restoring crisp commercial sharpness with {optics_ext} Re-orient cleanly to {ORIENTATION_34_RIGHT_LINE}"
                 )
-                lock_ext = "Keep exact silhouette, legs, cushions, folds, and original fabric/wood color and texture of Image 1 with zero redesign; rotate ONLY camera orientation to 3/4 facing RIGHT."
-                avoid_ext = "facing left, left-facing, flat frontal 0-degree angle, tilted horizon, Dutch angle, crooked legs, tiny distant furniture, shadows, drop shadows, contact shadows, reflections, blur, altered color, altered texture, altered geometry, room background, text, watermarks."
+                lock_ext = (
+                    "0% geometry change, 0% color shift, 0% brightness/hue drift, 0% plastic smoothing. "
+                    "Keep exact silhouette, legs, cushions, seams, folds, and original fabric/wood color and texture of Image 1 with zero redesign; "
+                    "rotate ONLY camera orientation to 3/4 facing RIGHT."
+                )
+                avoid_ext = (
+                    "facing left, left-facing, flat frontal 0-degree angle, tilted horizon, Dutch angle, crooked legs, "
+                    "tiny distant furniture, shadows, drop shadows, contact shadows, reflections, blur, plastic smoothing, "
+                    "white cutout halos, fringe edges, trapped grey background between legs/glass, color shift, brightness/hue drift, "
+                    "altered color, altered texture, altered geometry, room background, text, watermarks."
+                )
                 ext_label = "⬜ Fondo Blanco · ↘️ 3/4 Derecha · NB3"
             else:
+                cam_keep_note = f" ({cam_ext})" if cam_ext else ""
                 task_ext = (
-                    f"Extract ONLY the {furn_item} from Image 1 onto a pure solid white #FFFFFF catalog background, "
-                    "straightening any tilted horizon and restoring crisp commercial sharpness without changing color, texture, geometry, or original camera angle."
+                    f"Extract ONLY the {furn_item} ('{clean_base_name}') from Image 1 onto a pure solid white #FFFFFF catalog background, "
+                    f"straightening any tilted horizon and restoring crisp commercial sharpness with {optics_ext} "
+                    "Preserve exact color, texture, geometry, and original camera angle."
                 )
-                lock_ext = "Keep exact silhouette, legs, cushions, folds, original fabric/wood color and texture, and exact original camera angle of Image 1 (straighten horizon roll only)."
-                avoid_ext = "tilted horizon, Dutch angle, crooked legs, tiny distant furniture, shadows, drop shadows, contact shadows, reflections, blur, altered color, altered texture, altered geometry, room background, text, watermarks."
+                lock_ext = (
+                    "0% geometry change, 0% color shift, 0% brightness/hue drift, 0% plastic smoothing. "
+                    f"Keep exact silhouette, legs, cushions, seams, folds, original fabric/wood color and texture, "
+                    f"and exact original camera angle{cam_keep_note} of Image 1 (straighten horizon roll only)."
+                )
+                avoid_ext = (
+                    "tilted horizon, Dutch angle, crooked legs, tiny distant furniture, shadows, drop shadows, contact shadows, "
+                    "reflections, blur, plastic smoothing, white cutout halos, fringe edges, trapped grey background between legs/glass, "
+                    "color shift, brightness/hue drift, altered color, altered texture, altered geometry, room background, text, watermarks."
+                )
                 ext_label = "⬜ Fondo Blanco · NB3"
             body = self._compose_nb3_prompt(
                 pack=pack,
                 task_line=task_ext,
                 lock_line=lock_ext,
                 camera_line=CAMERA_LEVEL_LINE,
-                bg_line=self._short_white_bg_line(True),
+                bg_line=bg_ext,
                 medidas_texto=medidas_texto,
                 notas_usuario=notas_clean,
                 avoid_line=avoid_ext,
@@ -959,6 +989,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     pack=pack,
                     checklist=CHECKLISTS["extraer"],
                     out_fname=f"{clean_base_name}.png",
+                    image_size_override="4K",
                 )
             )
 
