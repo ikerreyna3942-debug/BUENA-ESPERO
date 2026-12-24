@@ -22,5 +22,7 @@ services:
         sync: false
       - key: GOOGLE_CREDENTIALS_JSON
         sync: false
+      - key: SHEETS_DB_ENABLED
+        value: "0"
       - key: SPREADSHEET_ID
-        value: 1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg
+        value: ""

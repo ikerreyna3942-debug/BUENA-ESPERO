@@ -114,6 +114,8 @@ _SKU_BRIDGE_WARM_TS = 0.0
 def _ensure_sku_bridge_warm_async() -> None:
     """En servidor nube (Render), mantiene actualizado static/sku_dimensions.json en segundo plano."""
     global _SKU_BRIDGE_WARM_TS
+    if os.environ.get("SHEETS_DB_ENABLED", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return
     if not (
         os.environ.get("RENDER")
         or os.environ.get("GOOGLE_CREDENTIALS_JSON")
@@ -833,7 +835,6 @@ def main():
             """
             <div class="top-nav-links">
                 <a class="folder-pill" href="https://drive.google.com/drive/folders/1Xc-gaDUJHNSd_XSTob3b39CNYoC9UreX" target="_blank">📁 RENDER</a>
-                <a href="https://docs.google.com/spreadsheets/d/1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg/edit?gid=876651849#gid=876651849" target="_blank">📊 Sheets</a>
                 <a class="folder-pill" href="https://accounts.google.com/AccountChooser?continue=https://aistudio.google.com/" target="_blank">⚡ AI Studio</a>
                 <a href="https://accounts.google.com/AccountChooser?continue=https://gemini.google.com/app" target="_blank">♊ Gemini</a>
                 <a href="https://chatgpt.com/" target="_blank">🤖 ChatGPT</a>

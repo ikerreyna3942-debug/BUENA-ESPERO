@@ -19,6 +19,7 @@ compact_json = json.dumps(json.loads(src.read_text(encoding="utf-8")), separator
 if "--streamlit" in sys.argv[1:]:
     print('GEMINI_API_KEY = "TU_API_KEY_DE_GOOGLE_AI_STUDIO"')
     print(f"GOOGLE_OAUTH_CREDENTIALS_JSON = '{compact_json}'")
-    print('SPREADSHEET_ID = "1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg"')
+    print('SHEETS_DB_ENABLED = "0"')
+    print('SPREADSHEET_ID = ""')
 else:
     print(compact_json)

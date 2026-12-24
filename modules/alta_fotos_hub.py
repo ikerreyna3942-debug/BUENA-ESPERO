@@ -365,7 +365,7 @@ def render_alta_fotos_hub() -> None:
     if "alta_2054" not in st.session_state:
         st.session_state["alta_2054"] = False
     if "alta_reg" not in st.session_state:
-        st.session_state["alta_reg"] = True
+        st.session_state["alta_reg"] = False
     if "alta_use_cam" not in st.session_state:
         st.session_state["alta_use_cam"] = False
 
@@ -540,7 +540,7 @@ def render_alta_fotos_hub() -> None:
                             is_pub, perm_msg = sheets_service._last_permission_status.get(
                                 fid, (False, "Permiso no verificado")
                             )
-                            if reg_sheet and file_is_img:
+                            if reg_sheet and file_is_img and sheets_service.spreadsheet_id:
                                 sheets_service.register_in_fotos_normalizadas(sheet_tipo, out_stem, link)
                             ok_links.append((out_fname, link, is_pub, perm_msg))
                         except Exception as exc:  # noqa: BLE001

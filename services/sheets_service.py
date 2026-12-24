@@ -34,7 +34,8 @@ except Exception as e:
     MediaIoBaseUpload = None
     print(f"[SheetsService] Librerías de Google API no disponibles en este entorno: {e}")
 
-DEFAULT_SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg")
+SHEETS_DB_ENABLED = os.environ.get("SHEETS_DB_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+DEFAULT_SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "").strip() if SHEETS_DB_ENABLED else ""
 REMOTE_SKU_DIMENSIONS_URL = os.environ.get(
     "REMOTE_SKU_DIMENSIONS_URL",
     "https://buena-espero.onrender.com/app/static/sku_dimensions.json",
@@ -764,31 +765,45 @@ class SheetsService:
         except Exception:
             return build(service_name, version, credentials=creds, cache_discovery=False, static_discovery=False)
 
+    def _is_sheets_db_enabled(self) -> bool:
+        return os.environ.get("SHEETS_DB_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+
+    def _has_active_connections(self) -> bool:
+        if not self._is_sheets_db_enabled() or not self.spreadsheet_id:
+            return self.drive_service is not None
+        return self.service is not None and self.drive_service is not None
+
     def ensure_connected(self) -> bool:
-        """Conecta de forma perezosa con Google Drive y Sheets y reintenta si hubo fallo transitorio."""
-        if self._initialized and self.service is not None and self.drive_service is not None:
+        """Conecta de forma perezosa con Google Drive (y Sheets solo cuando SHEETS_DB_ENABLED=1)."""
+        if self._initialized and self._has_active_connections():
             return True
         now = time.time()
         if self._initialized and (now - self._last_init_attempt) < 8.0:
-            return self.service is not None and self.drive_service is not None
+            return self._has_active_connections()
         with self._init_lock:
-            if self._initialized and self.service is not None and self.drive_service is not None:
+            if self._initialized and self._has_active_connections():
                 return True
             if not self._initialized or (time.time() - self._last_init_attempt) >= 8.0:
                 self._last_init_attempt = time.time()
                 self._init_service()
                 self._initialized = True
-        return self.service is not None and self.drive_service is not None
+        return self._has_active_connections()
 
     @property
     def connection_ok(self) -> bool:
-        """Retorna True si tanto Sheets como Drive están conectados correctamente."""
+        """Retorna True si Drive (y Sheets cuando está habilitado) están conectados correctamente."""
         return self.ensure_connected()
 
     def _init_service(self):
         from services.observability import classify_error, log_event, observe_call, safe_error_text
 
-        self.spreadsheet_id = os.environ.get("SPREADSHEET_ID", "").strip() or self.spreadsheet_id
+        sheets_enabled = self._is_sheets_db_enabled()
+        if sheets_enabled:
+            self.spreadsheet_id = os.environ.get("SPREADSHEET_ID", "").strip() or self.spreadsheet_id
+        else:
+            self.spreadsheet_id = ""
+            self.service = None
+        use_sheets = bool(sheets_enabled and self.spreadsheet_id)
 
         if build is None:
             self.connection_status = "Librerías Google API no disponibles"
@@ -827,8 +842,8 @@ class SheetsService:
                         user_creds.refresh(GoogleAuthRequest())
                     self._active_creds = user_creds
                     self.drive_service = self._build_client("drive", "v3", user_creds)
-                    self.service = self._build_client("sheets", "v4", user_creds)
-                    self.connection_status = "Conectado OAuth"
+                    self.service = self._build_client("sheets", "v4", user_creds) if use_sheets else None
+                    self.connection_status = "Conectado OAuth" if use_sheets else "Drive conectado OAuth (Sheets desconectado temporalmente)"
                 return
             except Exception as e:
                 log_event(
@@ -890,7 +905,7 @@ class SheetsService:
                             cred_dict, scopes=self.scopes
                         )
                         drive_client = self._build_client("drive", "v3", sa_creds)
-                        sheets_client = self._build_client("sheets", "v4", sa_creds)
+                        sheets_client = self._build_client("sheets", "v4", sa_creds) if use_sheets else None
                     conn_tuple = (email, sa_creds, sheets_client, drive_client)
                     if fallback_conn is None:
                         fallback_conn = conn_tuple
@@ -899,10 +914,14 @@ class SheetsService:
                         self._active_creds = sa_creds
                         self.service = sheets_client
                         self.drive_service = drive_client
-                        self.connection_status = f"Conectado SA ({self.client_email})"
+                        self.connection_status = (
+                            f"Conectado SA ({self.client_email})"
+                            if use_sheets
+                            else f"Drive conectado SA ({self.client_email}) · Sheets desconectado temporalmente"
+                        )
                         return
 
-                    # Verificar acceso real a Drive (TELAS) y a Google Sheets (BASE DE DATOS GENERALES)
+                    # Verificar acceso real a Drive (TELAS) y, si Sheets está habilitado, a Google Sheets
                     drive_ok = False
                     sheets_ok = False
                     try:
@@ -917,26 +936,31 @@ class SheetsService:
                     except Exception:
                         drive_ok = False
 
-                    try:
-                        sh_probe = sheets_client.spreadsheets().get(
-                            spreadsheetId=self.spreadsheet_id,
-                            fields="spreadsheetId",
-                        ).execute()
-                        sheets_ok = bool((sh_probe or {}).get("spreadsheetId"))
-                    except Exception:
-                        sheets_ok = False
+                    if use_sheets and sheets_client is not None:
+                        try:
+                            sh_probe = sheets_client.spreadsheets().get(
+                                spreadsheetId=self.spreadsheet_id,
+                                fields="spreadsheetId",
+                            ).execute()
+                            sheets_ok = bool((sh_probe or {}).get("spreadsheetId"))
+                        except Exception:
+                            sheets_ok = False
 
                     if drive_ok and best_drive_conn is None:
                         best_drive_conn = conn_tuple
                     if sheets_ok and best_sheets_conn is None:
                         best_sheets_conn = conn_tuple
 
-                    if drive_ok and sheets_ok:
+                    if drive_ok and (sheets_ok or not use_sheets):
                         self.client_email = email
                         self._active_creds = sa_creds
                         self.service = sheets_client
                         self.drive_service = drive_client
-                        self.connection_status = f"Conectado SA ({self.client_email})"
+                        self.connection_status = (
+                            f"Conectado SA ({self.client_email})"
+                            if use_sheets
+                            else f"Drive conectado SA ({self.client_email}) · Sheets desconectado temporalmente"
+                        )
                         return
                 except Exception as e:
                     last_sa_exc = e
@@ -949,9 +973,13 @@ class SheetsService:
                 _, _, _, drive_client = chosen_drive
                 self.client_email = email
                 self._active_creds = sa_creds
-                self.service = sheets_client
+                self.service = sheets_client if use_sheets else None
                 self.drive_service = drive_client
-                self.connection_status = f"Conectado SA ({self.client_email})"
+                self.connection_status = (
+                    f"Conectado SA ({self.client_email})"
+                    if use_sheets
+                    else f"Drive conectado SA ({self.client_email}) · Sheets desconectado temporalmente"
+                )
                 return
 
             if last_sa_exc is not None:
@@ -3058,6 +3086,10 @@ class SheetsService:
 
         self._sku_sync_attempted_at = time.time()
         self.ensure_connected()
+        if not self.service and not self._is_sheets_db_enabled():
+            self._sku_catalog_cache = {}
+            self._sku_catalog_last_sync = time.time()
+            return
         temp_disk_cache = getattr(
             self,
             "_sku_disk_cache_path",

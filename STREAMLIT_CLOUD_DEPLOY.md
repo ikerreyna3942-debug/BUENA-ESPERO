@@ -18,7 +18,8 @@ Pega el siguiente bloque en el cuadro de **Secrets** (formato TOML) con tus cred
 ```toml
 GEMINI_API_KEY = "TU_API_KEY_DE_GOOGLE_AI_STUDIO"
 GOOGLE_OAUTH_CREDENTIALS_JSON = '{"token":"...","refresh_token":"...","client_id":"...","client_secret":"..."}'
-SPREADSHEET_ID = "1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg"
+SHEETS_DB_ENABLED = "0"
+SPREADSHEET_ID = ""
 ```
 
 > Si tienes `GOOGLE_OAUTH_CREDENTIALS.json` en tu PC, puedes generar el bloque exacto corriendo:
