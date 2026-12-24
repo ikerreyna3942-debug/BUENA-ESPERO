@@ -2771,6 +2771,7 @@ class AIPromptServiceV7:
         wood_filename: str = "",
         fabric_filename: str = "",
         batch_ref_filename: str = "",
+        app_photo_mode: bool = False,
     ) -> Dict[str, Any]:
         if mode not in MODES:
             raise ValueError(f"Modo V7 desconocido: {mode}")
@@ -3115,7 +3116,7 @@ class AIPromptServiceV7:
             profile.get("diam_cm") or 0,
         )
 
-        return {
+        result = {
             "mode": mode,
             "items": items,
             "master_ais": master_ais,
@@ -3124,6 +3125,11 @@ class AIPromptServiceV7:
             "dims": dims_summary_dict,
             "warnings": warnings,
         }
+        if app_photo_mode:
+            from services.app_photo_preset import apply_app_photo_preset_to_result
+
+            apply_app_photo_preset_to_result(result, lang="en")
+        return result
 
     # ------------------------------------------------------------------
     # BOTÓN DIRECTO: 3/4 MIRANDO A LA IZQUIERDA · CONTEMPLANDO PROMPT PRINCIPAL · 2054×2054
@@ -3333,7 +3339,13 @@ class AIPromptServiceV7:
 
     def build_34_derecha_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
         """Toma maestra 3/4 Derecha · 2054x2054 px."""
-        return self.build_34_izquierda_2054_prompts(*args, **kwargs)
+        app_photo_mode = bool(kwargs.pop("app_photo_mode", False))
+        res = self.build_34_izquierda_2054_prompts(*args, **kwargs)
+        if app_photo_mode:
+            from services.app_photo_preset import apply_app_photo_preset_to_result
+
+            apply_app_photo_preset_to_result(res, lang="en")
+        return res
 
     @staticmethod
     def format_image_2054_white(

@@ -72,6 +72,10 @@ REMOTE_SKU_DIMENSIONS_CDN_URL = os.environ.get(
     "REMOTE_SKU_DIMENSIONS_CDN_URL",
     "https://raw.githubusercontent.com/ikerreyna3942-debug/BUENA-ESPERO/sku-catalog-data/sku_dimensions.json",
 ).strip()
+READONLY_DATOS_GENERAL_GVIZ_URL = os.environ.get(
+    "READONLY_DATOS_GENERAL_GVIZ_URL",
+    f"https://docs.google.com/spreadsheets/d/{LEGACY_BASE_DATOS_GENERALES_ID}/gviz/tq?tqx=out:csv&gid=876651849",
+).strip()
 SAFE_SKU_EXPORT_FIELDS = ("sku", "nombre", "tipo_mueble", "medidas", "frente", "fondo", "alto", "diametro")
 BUZON_DRIVE_ID = "1rwRk-bZtb8m4Hso9pCJE1A0_QiS-rqUQ"
 FOTOS_FINAL_DRIVE_ID = "1lfq8VBF1q-Kg9m6_qd2GU5zxwEywYw_B"
@@ -765,6 +769,10 @@ class SheetsService:
         self._sku_catalog_last_sync: float = 0.0
         self._sku_sync_attempted_at: float = 0.0
         self._sku_cache_ttl: float = 300.0
+        self._sku_dims_ro_cache: Optional[Dict[str, Dict[str, Any]]] = None
+        self._sku_dims_ro_last_sync: float = 0.0
+        self._sku_dims_ro_attempted_at: float = 0.0
+        self._sku_dims_ro_disk_path = Path(tempfile.gettempdir()) / "buena_espero_sku_dims_ro_v1.json"
         self._pending_products_cache: Optional[List[Dict[str, Any]]] = None
         self._pending_products_last_sync: float = 0.0
         self._pending_cache_ttl: float = 30.0
@@ -3027,10 +3035,10 @@ class SheetsService:
 
 
 
-    def _match_sku_in_cache(self, sku_clean: str) -> Optional[Dict[str, Any]]:
-        """Busca un SKU en caché: 1) exacto, 2) normalizado sin guiones/espacios, 3) prefijo (>=4 chars)."""
-        cache = self._sku_catalog_cache
-        if not cache:
+    @staticmethod
+    def _match_sku_in_dict(cache: Optional[Dict[str, Dict[str, Any]]], sku_clean: str) -> Optional[Dict[str, Any]]:
+        """Busca un SKU en un diccionario: 1) exacto, 2) normalizado sin guiones/espacios, 3) prefijo (>=4 chars)."""
+        if not cache or not sku_clean:
             return None
         if sku_clean in cache:
             return cache[sku_clean]
@@ -3044,6 +3052,10 @@ class SheetsService:
                 prefix_matches.sort(key=len)
                 return cache[prefix_matches[0]]
         return None
+
+    def _match_sku_in_cache(self, sku_clean: str) -> Optional[Dict[str, Any]]:
+        """Busca un SKU en caché: 1) exacto, 2) normalizado sin guiones/espacios, 3) prefijo (>=4 chars)."""
+        return self._match_sku_in_dict(self._sku_catalog_cache, sku_clean)
 
     def _try_hydrate_sku_cache_from_disk(self) -> bool:
         """Carga al instante el caché de SKUs desde disco (TEMP escribible o respaldo del proyecto) sin bloquear por red."""
@@ -3454,9 +3466,205 @@ class SheetsService:
 
         return None
 
+    def _fetch_sku_dimensions_from_gviz_readonly(self) -> Optional[Dict[str, Dict[str, Any]]]:
+        """Lee ÚNICAMENTE medidas/nombre/tipo de DATOS GENERAL en modo solo lectura vía GViz CSV (sin credenciales ni precios/costos)."""
+        if os.environ.get("DISABLE_READONLY_GVIZ_DIMS") == "1":
+            return None
+        url = os.environ.get("READONLY_DATOS_GENERAL_GVIZ_URL", READONLY_DATOS_GENERAL_GVIZ_URL).strip()
+        if not url or not url.lower().startswith("https://"):
+            return None
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "EstudioIA-Desktop/1.4",
+                "Accept": "text/csv, text/plain;q=0.9, */*;q=0.8",
+            },
+            method="GET",
+        )
+        try:
+            with self._urlopen_mcp(req, timeout_s=15.0) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return None
+                raw_text = resp.read().decode("utf-8", errors="replace")
+            if not raw_text or raw_text.lstrip().startswith("<"):
+                return None
+
+            _na_vals = {"N/A", "NONE", "0", "N/D", "-", "NA"}
+            rows = list(csv.reader(io.StringIO(raw_text.lstrip("\ufeff"))))
+            if not rows:
+                return None
+
+            def _norm_hdr(v: str) -> str:
+                s = unicodedata.normalize("NFKD", str(v or "")).encode("ascii", "ignore").decode("ascii")
+                return re.sub(r"\s+", " ", s).strip().upper()
+
+            header_row_idx = -1
+            col_sku, col_nom, col_nom_new = 0, 1, -1
+            col_fr, col_fo, col_al, col_di, col_pi = 2, 3, 4, 5, 6
+            col_cat, col_tipo = 16, 25
+
+            for r_i, hdr in enumerate(rows[:5]):
+                normed = [_norm_hdr(c) for c in hdr]
+                if any(h in ("SKU", "CLAVE", "CLAVE / SKU") for h in normed):
+                    header_row_idx = r_i
+                    for c_i, h in enumerate(normed):
+                        if c_i > 30:
+                            break
+                        if h in ("SKU", "CLAVE", "CLAVE / SKU"):
+                            col_sku = c_i
+                        elif "NOMBRE NUEVO" in h:
+                            col_nom_new = c_i
+                        elif "NOMBRE VIEJO" in h or h == "NOMBRE":
+                            col_nom = c_i
+                        elif "SIN EMPAQUE" in h and "FRENTE" in h:
+                            col_fr = c_i
+                        elif h == "FRENTE" and col_fr == 2 and c_i < 8:
+                            col_fr = c_i
+                        elif h == "FONDO" and c_i < 8:
+                            col_fo = c_i
+                        elif h == "ALTO" and c_i < 8:
+                            col_al = c_i
+                        elif "DIAMETRO" in h and c_i < 9:
+                            col_di = c_i
+                        elif "PISO" in h and "ASIENTO" in h and c_i < 10:
+                            col_pi = c_i
+                        elif h == "CATEGORIA":
+                            col_cat = c_i
+                        elif "TIPO DE MUEBLE" in h or h == "TIPO":
+                            col_tipo = c_i
+                    break
+
+            start_idx = (header_row_idx + 1) if header_row_idx >= 0 else 1
+            parsed: Dict[str, Dict[str, Any]] = {}
+            for r in rows[start_idx:]:
+                if not r:
+                    continue
+                row_sku = str(r[col_sku]).strip() if len(r) > col_sku and r[col_sku] else ""
+                if not row_sku or row_sku.upper() in ("SKU", "CLAVE", "CLAVE / SKU"):
+                    continue
+                sku_upper = row_sku.upper()
+                nom_old = str(r[col_nom]).strip() if len(r) > col_nom and r[col_nom] else ""
+                nom_new = str(r[col_nom_new]).strip() if col_nom_new >= 0 and len(r) > col_nom_new and r[col_nom_new] else ""
+                nombre = nom_old or nom_new
+                frente = str(r[col_fr]).strip() if len(r) > col_fr and r[col_fr] else ""
+                fondo = str(r[col_fo]).strip() if len(r) > col_fo and r[col_fo] else ""
+                alto = str(r[col_al]).strip() if len(r) > col_al and r[col_al] else ""
+                diam = str(r[col_di]).strip() if len(r) > col_di and r[col_di] else ""
+                piso = str(r[col_pi]).strip() if len(r) > col_pi and r[col_pi] else ""
+                cat = str(r[col_cat]).strip() if len(r) > col_cat and r[col_cat] else ""
+                tipo = str(r[col_tipo]).strip() if len(r) > col_tipo and r[col_tipo] else ""
+
+                frente_clean = "" if frente.upper() in _na_vals else frente
+                fondo_clean = "" if fondo.upper() in _na_vals else fondo
+                alto_clean = "" if alto.upper() in _na_vals else alto
+                diam_clean = "" if diam.upper() in _na_vals else diam
+                piso_clean = "" if piso.upper() in _na_vals else piso
+
+                medidas_parts = []
+                if diam_clean:
+                    medidas_parts.append(f"D. {diam_clean} cm")
+                else:
+                    if frente_clean:
+                        medidas_parts.append(f"{frente_clean} cm frente")
+                    if fondo_clean:
+                        medidas_parts.append(f"{fondo_clean} cm fondo")
+                if alto_clean:
+                    medidas_parts.append(f"{alto_clean} cm alto")
+                if piso_clean:
+                    medidas_parts.append(f"{piso_clean} cm piso al asiento")
+                medidas_str = " x ".join(medidas_parts) if medidas_parts else ""
+
+                parsed[sku_upper] = {
+                    "sku": row_sku,
+                    "nombre": nombre,
+                    "tipo_mueble": tipo or cat,
+                    "medidas": medidas_str,
+                    "frente": frente_clean,
+                    "fondo": fondo_clean,
+                    "alto": alto_clean,
+                    "diametro": diam_clean,
+                }
+            return parsed if parsed else None
+        except Exception:
+            return None
+
+    def _load_readonly_sku_dimensions_index(self, force_refresh: bool = False) -> Optional[Dict[str, Dict[str, Any]]]:
+        """Carga índice de solo lectura de medidas (disco -> GViz CSV DATOS GENERAL -> CDN 24/7)."""
+        now = time.time()
+        if (
+            not force_refresh
+            and self._sku_dims_ro_cache
+            and (now - getattr(self, "_sku_dims_ro_last_sync", 0.0)) < 1800.0
+        ):
+            return self._sku_dims_ro_cache
+
+        disk_p = getattr(
+            self,
+            "_sku_dims_ro_disk_path",
+            Path(tempfile.gettempdir()) / "buena_espero_sku_dims_ro_v1.json",
+        )
+        static_p = Path(__file__).resolve().parent.parent / "static" / "sku_dimensions.json"
+
+        if not force_refresh and self._sku_dims_ro_cache is None:
+            for cand_p, max_age in ((disk_p, 21600.0), (static_p, 86400.0 * 7)):
+                try:
+                    if cand_p.is_file() and (now - cand_p.stat().st_mtime) < max_age:
+                        loaded = json.loads(cand_p.read_text(encoding="utf-8"))
+                        if isinstance(loaded, dict) and loaded:
+                            self._sku_dims_ro_cache = loaded
+                            self._sku_dims_ro_last_sync = cand_p.stat().st_mtime
+                            return loaded
+                except Exception:
+                    continue
+
+        if not force_refresh and (now - getattr(self, "_sku_dims_ro_attempted_at", 0.0)) < 20.0:
+            return self._sku_dims_ro_cache
+
+        self._sku_dims_ro_attempted_at = now
+        live = self._fetch_sku_dimensions_from_gviz_readonly()
+        if not live:
+            live = self._fetch_sku_catalog_from_remote_bridge()
+        if live and isinstance(live, dict):
+            self._sku_dims_ro_cache = live
+            self._sku_dims_ro_last_sync = time.time()
+            try:
+                disk_p.write_text(json.dumps(live, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
+            return live
+        return self._sku_dims_ro_cache
+
     def get_furniture_by_sku(self, sku: str, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
-        """Alias compatible de solo lectura hacia get_sku_info (alimentado desde Cloud MCP)."""
-        return self.get_sku_info(sku, force_refresh=force_refresh)
+        """Obtiene info + foto (Cloud MCP) y enriquece medidas/tipo en solo lectura (DATOS GENERAL GViz -> CDN 24/7)."""
+        if not sku or not str(sku).strip():
+            return None
+        sku_clean = str(sku).strip().upper()
+        info = self.get_sku_info(sku_clean, force_refresh=force_refresh)
+
+        if self._has_injected_mock_sheets_service():
+            return info
+
+        needs_dims = info is None or not str(info.get("medidas") or "").strip() or not str(info.get("tipo_mueble") or "").strip()
+        if not needs_dims:
+            return info
+
+        dims_idx = self._load_readonly_sku_dimensions_index(force_refresh=bool(force_refresh and info is None))
+        dim_hit = self._match_sku_in_dict(dims_idx, sku_clean)
+        if not dim_hit:
+            return info
+
+        if info is None:
+            merged = dict(dim_hit)
+            if self._sku_catalog_cache is None:
+                self._sku_catalog_cache = {}
+            self._sku_catalog_cache.setdefault(sku_clean, merged)
+            return merged
+
+        merged = dict(info)
+        for fld in SAFE_SKU_EXPORT_FIELDS:
+            if not str(merged.get(fld) or "").strip() and str(dim_hit.get(fld) or "").strip():
+                merged[fld] = str(dim_hit.get(fld)).strip()
+        return merged
 
     def export_safe_sku_dimensions_static(
         self,
@@ -3585,8 +3793,13 @@ class SheetsService:
 
         self.ensure_connected()
         if not self._can_use_sheets_service():
-            self._sku_catalog_cache = {}
-            self._sku_catalog_last_sync = time.time()
+            dims_ro = self._load_readonly_sku_dimensions_index(force_refresh=False)
+            if dims_ro:
+                self._sku_catalog_cache = dict(dims_ro)
+                self._sku_catalog_last_sync = time.time()
+            else:
+                self._sku_catalog_cache = {}
+                self._sku_catalog_last_sync = time.time()
             return
 
         disk_cache = Path(__file__).resolve().parent.parent / "sku_catalog_cache.json"

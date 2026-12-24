@@ -2534,6 +2534,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
         furniture_bytes_list: Optional[List[bytes]] = None,
         fabric_bytes: Optional[bytes] = None,
         precomputed_pack: Optional[List[Dict[str, Any]]] = None,
+        app_photo_mode: bool = False,
     ) -> Dict[str, Any]:
         _ = classic_numbering, fabric_bytes
         if mode not in MODES:
@@ -2980,7 +2981,7 @@ class AIPromptServiceV8(AIPromptServiceV7):
             profile.get("diam_cm") or 0,
         )
 
-        return {
+        result = {
             "mode": mode,
             "items": items,
             "master_ais": master_ais,
@@ -2989,6 +2990,11 @@ class AIPromptServiceV8(AIPromptServiceV7):
             "dims": dims_summary_dict,
             "warnings": warnings,
         }
+        if app_photo_mode:
+            from services.app_photo_preset import apply_app_photo_preset_to_result
+
+            apply_app_photo_preset_to_result(result, lang="en")
+        return result
 
     def build_34_izquierda_2054_prompts(
         self,
@@ -3238,7 +3244,13 @@ class AIPromptServiceV8(AIPromptServiceV7):
 
     def build_34_derecha_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
         """Toma maestra 3/4 Derecha · 2054x2054 px."""
-        return self.build_34_izquierda_2054_prompts(*args, **kwargs)
+        app_photo_mode = bool(kwargs.pop("app_photo_mode", False))
+        res = self.build_34_izquierda_2054_prompts(*args, **kwargs)
+        if app_photo_mode:
+            from services.app_photo_preset import apply_app_photo_preset_to_result
+
+            apply_app_photo_preset_to_result(res, lang="en")
+        return res
 
     # ------------------------------------------------------------------
     # GENERACIÓN DIRECTA NANO BANANA V8 + GUARDIA DE BORDE #FFFFFF >= 95%

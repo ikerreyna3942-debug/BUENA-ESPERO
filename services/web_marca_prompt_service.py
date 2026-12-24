@@ -430,6 +430,7 @@ class WebMarcaPromptService:
         custom_notes: str = "",
         api_key: Optional[str] = None,
         precomputed_analyses: Optional[List[Dict[str, Any]]] = None,
+        app_photo_mode: bool = False,
     ) -> Dict[str, Any]:
         """
         Analiza todas las fotos subidas (en cualquier orden, 1 sola llamada Vision por lote de bajo consumo RAM)
@@ -789,6 +790,13 @@ class WebMarcaPromptService:
             f"=== FOTO 3 · ISOMÉTRICO CON MEDIDAS (PROMPT ISOMÉTRICO 1 · 2080x2080) [RE-ANCLAR A FOTOS ORIGINALES — 0% DERIVA] ===\n"
             f"{isometric_prompt}"
         )
+
+        if app_photo_mode:
+            from services.app_photo_preset import append_app_photo_directive
+
+            portada_prompt = append_app_photo_directive(portada_prompt, lang="es")
+            english_prompt = append_app_photo_directive(english_prompt, lang="en")
+            combo_prompt = append_app_photo_directive(combo_prompt, lang="es")
 
         gc.collect()
 

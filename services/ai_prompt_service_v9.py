@@ -784,6 +784,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
         fabric_bytes: Optional[bytes] = None,
         precomputed_pack: Optional[List[Dict[str, Any]]] = None,
         rotate_to_34_right: bool = False,
+        app_photo_mode: bool = False,
     ) -> Dict[str, Any]:
         _ = classic_numbering, has_reference_imgs, api_key
         if mode not in MODES:
@@ -1228,7 +1229,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
             profile.get("diam_cm") or 0,
         )
 
-        return {
+        result = {
             "mode": mode,
             "model": NANO_BANANA_3_MODEL,
             "items": items,
@@ -1238,6 +1239,11 @@ class AIPromptServiceV9(AIPromptServiceV8):
             "dims": dims_summary,
             "warnings": warnings,
         }
+        if app_photo_mode:
+            from services.app_photo_preset import apply_app_photo_preset_to_result
+
+            apply_app_photo_preset_to_result(result, lang="en")
+        return result
 
     def build_34_derecha_2054_prompts(
         self,
@@ -1262,6 +1268,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
         material_mode: str = "",
         lugar_casa: str = "",
         main_prompt_context: str = "",
+        app_photo_mode: bool = False,
     ) -> Dict[str, Any]:
         """Toma maestra 3/4 Derecha · 2054x2054 px (~90% relleno, 0% sombras, horizonte nivelado, NB3)."""
         _ = has_reference_imgs, classic_numbering
@@ -1376,7 +1383,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
             profile.get("height_cm") or 0,
             profile.get("diam_cm") or 0,
         )
-        return {
+        result = {
             "mode": "vista_34_der_2054",
             "model": NANO_BANANA_3_MODEL,
             "items": [item],
@@ -1386,6 +1393,11 @@ class AIPromptServiceV9(AIPromptServiceV8):
             "dims": dims_summary,
             "warnings": warnings,
         }
+        if app_photo_mode:
+            from services.app_photo_preset import apply_app_photo_preset_to_result
+
+            apply_app_photo_preset_to_result(result, lang="en")
+        return result
 
     def build_34_izquierda_2054_prompts(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
         """Alias retrocompatible redirigido a toma maestra 3/4 Derecha."""

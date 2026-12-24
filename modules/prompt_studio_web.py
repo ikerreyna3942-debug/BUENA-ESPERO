@@ -190,9 +190,20 @@ section[data-testid="stFileUploaderDropzone"] {
         unsafe_allow_html=True,
     )
 
-    # Encabezado de 1 sola línea: SKU / Mueble / Medidas (autocompletado desde Sheets)
+    # Encabezado de 1 sola línea: app | SKU / Mueble / Medidas (autocompletado)
+    from services.app_photo_preset import APP_PHOTO_BUTTON_LABEL, APP_PHOTO_HELP_ES
+
     with st.container(border=True):
-        sku = render_sku_autofill_bar("web", inline_header=True)
+        c_web_app, c_web_sku = st.columns([0.48, 3.52], vertical_alignment="center")
+        with c_web_app:
+            app_photo_web = st.checkbox(
+                APP_PHOTO_BUTTON_LABEL,
+                value=bool(st.session_state.get("web_keep_app_photo", False)),
+                key="web_keep_app_photo",
+                help=APP_PHOTO_HELP_ES,
+            )
+        with c_web_sku:
+            sku = render_sku_autofill_bar("web", inline_header=True)
         sku_code = (sku.get("sku") or "").strip().upper()
         tipo_mueble = (sku.get("tipo_mueble") or "").strip()
         medidas_final = (sku.get("medidas") or "").strip()
@@ -436,6 +447,7 @@ section[data-testid="stFileUploaderDropzone"] {
                             wood_filename=wood_name,
                             wood_bytes=wood_bytes,
                             custom_notes=notas,
+                            app_photo_mode=bool(app_photo_web),
                         )
                     gen_id = int(st.session_state.get(f"web_gen_id_{ck}", 0)) + 1
                     st.session_state[f"web_gen_id_{ck}"] = gen_id

@@ -345,9 +345,26 @@ def render_prompt_studio():
 
 
 
+        from services.app_photo_preset import (
+            APP_PHOTO_BUTTON_LABEL,
+            APP_PHOTO_DIRECTIVE_EN,
+            APP_PHOTO_HELP_ES,
+        )
+
         usar_prompts_clasicos = st.toggle("🔙 Usar Textos Clásicos Originales", value=True, help="Fuerza los textos a decir 'Image 2' o 'Image 3' como tus prompts originales, ignorando cuántas fotos del mueble subas.")
 
-        fondo_blanco = st.toggle("⬜ Extraer Mueble (Fondo Blanco)", value=True, help="Le ordena a la IA extraer el mueble, preservando color, textura y geometría, colocándolo sobre blanco puro sin sombras ni reflejos.")
+        c_fb_v1, c_app_v1 = st.columns([2.2, 0.8], vertical_alignment="center")
+        with c_fb_v1:
+            fondo_blanco = st.toggle("⬜ Extraer Mueble (Fondo Blanco)", value=True, help="Le ordena a la IA extraer el mueble, preservando color, textura y geometría, colocándolo sobre blanco puro sin sombras ni reflejos.")
+        with c_app_v1:
+            app_photo_v1 = st.checkbox(
+                APP_PHOTO_BUTTON_LABEL,
+                value=bool(st.session_state.get("v1_keep_app_photo", False)),
+                key="v1_keep_app_photo",
+                help=APP_PHOTO_HELP_ES,
+            )
+        if app_photo_v1:
+            notas_usuario = f"{notas_usuario}\n{APP_PHOTO_DIRECTIVE_EN}".strip() if notas_usuario else APP_PHOTO_DIRECTIVE_EN
 
 
 

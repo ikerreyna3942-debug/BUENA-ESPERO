@@ -181,9 +181,20 @@ section[data-testid="stFileUploaderDropzone"] {
         unsafe_allow_html=True,
     )
 
-    # Encabezado de 1 sola línea: SKU / Mueble / Medidas (opcionales)
+    # Encabezado de 1 sola línea: app | SKU / Mueble / Medidas (opcionales)
+    from services.app_photo_preset import APP_PHOTO_BUTTON_LABEL, APP_PHOTO_HELP_ES
+
     with st.container(border=True):
-        sku = render_sku_autofill_bar("video360", inline_header=True)
+        c_vid_app, c_vid_sku = st.columns([0.48, 3.52], vertical_alignment="center")
+        with c_vid_app:
+            app_photo_vid = st.checkbox(
+                APP_PHOTO_BUTTON_LABEL,
+                value=bool(st.session_state.get("video360_keep_app_photo", False)),
+                key="video360_keep_app_photo",
+                help=APP_PHOTO_HELP_ES,
+            )
+        with c_vid_sku:
+            sku = render_sku_autofill_bar("video360", inline_header=True)
         sku_code = (sku.get("sku") or "").strip().upper()
         tipo_mueble = (sku.get("tipo_mueble") or "").strip()
         medidas_final = (sku.get("medidas") or "").strip()
@@ -325,6 +336,7 @@ section[data-testid="stFileUploaderDropzone"] {
                             tipo_mueble=eff_tipo,
                             medidas_texto=eff_medidas,
                             custom_notes=notas,
+                            app_photo_mode=bool(app_photo_vid),
                         )
                     # Nunca guardar copias crudas pesadas de fotos en session_state (evita OOM en Render 512MB)
                     res.pop("copy_photos", None)

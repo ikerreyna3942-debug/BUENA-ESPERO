@@ -45,7 +45,10 @@ def render_sku_autofill_bar(version_key: str, inline_header: bool = False):
             st.session_state[k_tipo] = info.get("tipo_mueble", "")
             st.session_state[k_medidas] = info.get("medidas", "")
         else:
-            has_sku_catalog = bool(getattr(sheets_service, "_sku_catalog_cache", None))
+            has_sku_catalog = bool(
+                getattr(sheets_service, "_sku_catalog_cache", None)
+                or getattr(sheets_service, "_sku_dims_ro_cache", None)
+            )
             if has_sku_catalog:
                 st.session_state[k_last_searched] = sku_clean
             else:
@@ -54,7 +57,14 @@ def render_sku_autofill_bar(version_key: str, inline_header: bool = False):
                 st.session_state[k_tipo] = ""
                 st.session_state[k_medidas] = ""
             st.session_state[k_loaded] = None
-    elif len(sku_clean) >= 3 and not had_loaded and not bool(getattr(sheets_service, "_sku_catalog_cache", None)):
+    elif (
+        len(sku_clean) >= 3
+        and not had_loaded
+        and not bool(
+            getattr(sheets_service, "_sku_catalog_cache", None)
+            or getattr(sheets_service, "_sku_dims_ro_cache", None)
+        )
+    ):
         sku_error_hint = "⚠️ Sin conexión temporal para leer medidas de DATOS GENERAL (verifica internet o reintenta)."
 
     with c_tipo:

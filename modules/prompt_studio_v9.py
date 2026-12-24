@@ -1883,11 +1883,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             "catalogo",
         )
         needs_sub = cur_mode_preview in ("vista_suelta", "material", "entorno", "extraer")
+        from services.app_photo_preset import APP_PHOTO_BUTTON_LABEL, APP_PHOTO_HELP_ES
 
         if needs_sub:
-            h_mode, h_sub, h_sku = st.columns([0.95, 0.95, 3.1], vertical_alignment="center")
+            h_mode, h_sub, h_app, h_sku = st.columns([0.92, 0.96, 0.44, 2.68], vertical_alignment="center")
         else:
-            h_mode, h_sku = st.columns([1.1, 3.9], vertical_alignment="center")
+            h_mode, h_app, h_sku = st.columns([1.05, 0.48, 3.47], vertical_alignment="center")
             h_sub = None
 
         with h_mode:
@@ -1929,6 +1930,14 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         value=bool(st.session_state.get("v9_keep_extraer_34", False)),
                         key="v9_keep_extraer_34",
                     )
+
+        with h_app:
+            app_photo_enabled = st.checkbox(
+                APP_PHOTO_BUTTON_LABEL,
+                value=bool(st.session_state.get("v9_keep_app_photo", False)),
+                key="v9_keep_app_photo",
+                help=APP_PHOTO_HELP_ES,
+            )
 
         with h_sku:
             sku = render_sku_autofill_bar("v9", inline_header=True)
@@ -2213,6 +2222,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         material_mode=material_mode,
                         lugar_casa=lugar_casa,
                         main_prompt_context=prev_main_txt,
+                        app_photo_mode=bool(app_photo_enabled),
                     )
                     ref_imgs = [
                         _prepare_v9_zip_ref_entry(p)
@@ -2430,6 +2440,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         fabric_bytes=(fabric_bytes if mode == "vistas_tela" else eff_fabric_bytes),
                         precomputed_pack=pack_mode,
                         rotate_to_34_right=bool(extraer_rotate_34),
+                        app_photo_mode=bool(app_photo_enabled),
                     )
                     ref_imgs = [
                         _prepare_v9_zip_ref_entry(p)

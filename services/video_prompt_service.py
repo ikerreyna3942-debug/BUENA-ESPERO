@@ -422,6 +422,7 @@ class VideoPromptService:
         custom_notes: str = "",
         api_key: Optional[str] = None,
         precomputed_analyses: Optional[List[Dict[str, Any]]] = None,
+        app_photo_mode: bool = False,
     ) -> Dict[str, Any]:
         """
         Construye el prompt maestro de Video 360° (para Gemini / Google AI Studio / Gema / Veo)
@@ -559,6 +560,12 @@ class VideoPromptService:
             "físicas 1:1 (sin imprimir texto flotante en el video). Si el usuario NO entrega medidas, NO las agregues "
             "ni inventes dimensiones."
         )
+
+        if app_photo_mode:
+            from services.app_photo_preset import append_app_photo_directive
+
+            video_prompt = append_app_photo_directive(video_prompt, lang="en")
+            gem_instructions = append_app_photo_directive(gem_instructions, lang="es")
 
         used_ai_any = any(bool(a.get("used_ai")) for a in analyses)
         vision_model = next((str(a.get("vision_model") or "") for a in analyses if a.get("vision_model")), "")

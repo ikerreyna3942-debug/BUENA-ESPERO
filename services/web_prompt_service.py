@@ -404,6 +404,7 @@ class WebPromptService:
         custom_notes: str = "",
         api_key: Optional[str] = None,
         precomputed_analyses: Optional[List[Dict[str, Any]]] = None,
+        app_photo_mode: bool = False,
     ) -> Dict[str, Any]:
         """
         Analiza todas las fotos del mueble (sin importar el orden) + opcional cambio de tela/madera + SKU/medidas
@@ -725,6 +726,13 @@ class WebPromptService:
             f"PHOTO 8 — AMBIENTE EDITORIAL CREATAMUEBLES.COM ({WEB_SIZE_LABEL}) [RE-ANCHOR TO ORIGINAL UPLOADED PHOTOS — 0% DRIFT]: Place the EXACT locked furniture piece (0% geometry/material/color change) as hero subject in: {ambient_scene_desc} Realistic natural coastal daylight and floor contact shadows, true 1:1 scale, ZERO watermarks.",
         ]
         master_prompt = "\n".join(master_lines).strip()
+        if app_photo_mode:
+            from services.app_photo_preset import append_app_photo_directive
+
+            master_prompt = append_app_photo_directive(master_prompt, lang="en")
+            for _it in prompts_by_id:
+                if _it.get("kind") == "image" and _it.get("id") != "isometrico":
+                    _it["prompt"] = append_app_photo_directive(str(_it.get("prompt") or ""), lang="en")
 
         gc.collect()
 
