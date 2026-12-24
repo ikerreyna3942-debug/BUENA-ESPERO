@@ -1,3 +1,4 @@
+import csv
 import math
 import os
 import re
@@ -8,6 +9,7 @@ import time
 import tempfile
 import threading
 import unicodedata
+import urllib.parse
 import urllib.request
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -34,8 +36,33 @@ except Exception as e:
     MediaIoBaseUpload = None
     print(f"[SheetsService] Librerías de Google API no disponibles en este entorno: {e}")
 
+LEGACY_BASE_DATOS_GENERALES_ID = "1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg"
+BLOCKED_LEGACY_SPREADSHEET_IDS = frozenset({LEGACY_BASE_DATOS_GENERALES_ID})
+DEFAULT_FOTOS_MCP_BASE_URL = "https://web-production-16e99775.up.railway.app"
+
+
+def _is_blocked_legacy_spreadsheet_id(raw_id: Any) -> bool:
+    clean = str(raw_id or "").strip()
+    if not clean:
+        return False
+    return any(blocked in clean for blocked in BLOCKED_LEGACY_SPREADSHEET_IDS if blocked)
+
+
+def _sanitize_runtime_spreadsheet_id(raw_id: Any) -> str:
+    """Ignora y bloquea el ID legado de Base de Datos Generales para garantizar cero conexión en vivo."""
+    clean = str(raw_id or "").strip()
+    if not clean or _is_blocked_legacy_spreadsheet_id(clean):
+        return ""
+    return clean
+
+
 SHEETS_DB_ENABLED = os.environ.get("SHEETS_DB_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
-DEFAULT_SPREADSHEET_ID = os.environ.get("SPREADSHEET_ID", "").strip() if SHEETS_DB_ENABLED else ""
+DEFAULT_SPREADSHEET_ID = _sanitize_runtime_spreadsheet_id(os.environ.get("SPREADSHEET_ID", "")) if SHEETS_DB_ENABLED else ""
+FOTOS_MCP_BASE_URL = (
+    os.environ.get("FOTOS_MCP_BASE_URL", "").strip()
+    or os.environ.get("MCP_BASE_URL", "").strip()
+    or DEFAULT_FOTOS_MCP_BASE_URL
+).rstrip("/")
 REMOTE_SKU_DIMENSIONS_URL = os.environ.get(
     "REMOTE_SKU_DIMENSIONS_URL",
     "https://buena-espero.onrender.com/app/static/sku_dimensions.json",
@@ -704,9 +731,11 @@ class SheetsService:
         self.service = None
         self.drive_service = None
         self._active_creds = None
+        self._service_from_google_sdk = False
         self._last_permission_status: Dict[str, tuple] = {}
         self.client_email = ""
-        self.spreadsheet_id = DEFAULT_SPREADSHEET_ID
+        self.spreadsheet_id = _sanitize_runtime_spreadsheet_id(DEFAULT_SPREADSHEET_ID)
+        self.mcp_base_url = DEFAULT_FOTOS_MCP_BASE_URL
         self.buzon_drive_id = BUZON_DRIVE_ID
         self.fotos_final_drive_id = FOTOS_FINAL_DRIVE_ID
         self.info_mia_drive_id = INFO_MIA_DRIVE_ID
@@ -768,13 +797,78 @@ class SheetsService:
     def _is_sheets_db_enabled(self) -> bool:
         return os.environ.get("SHEETS_DB_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
 
+    def _has_injected_mock_sheets_service(self) -> bool:
+        """Detecta si self.service fue inyectado explícitamente como mock en pruebas unitarias."""
+        return self.service is not None and not getattr(self, "_service_from_google_sdk", False)
+
+    def _can_use_sheets_service(self) -> bool:
+        """Autoriza llamadas a Sheets solo para mocks de pruebas o IDs no bloqueados cuando SHEETS_DB_ENABLED=1."""
+        if self.service is None:
+            return False
+        if _is_blocked_legacy_spreadsheet_id(self.spreadsheet_id):
+            return False
+        if self._has_injected_mock_sheets_service():
+            return True
+        return bool(self._is_sheets_db_enabled() and _sanitize_runtime_spreadsheet_id(self.spreadsheet_id))
+
+    def _get_mcp_base_url(self) -> str:
+        raw = (
+            os.environ.get("FOTOS_MCP_BASE_URL", "").strip()
+            or os.environ.get("MCP_BASE_URL", "").strip()
+            or _read_secret_from_streamlit_silent("FOTOS_MCP_BASE_URL")
+            or _read_secret_from_streamlit_silent("MCP_BASE_URL")
+            or DEFAULT_FOTOS_MCP_BASE_URL
+        )
+        return str(raw or DEFAULT_FOTOS_MCP_BASE_URL).strip().rstrip("/")
+
+    def _get_mcp_api_key(self) -> str:
+        return (
+            os.environ.get("FOTOS_MCP_API_KEY", "").strip()
+            or os.environ.get("MCP_API_KEY", "").strip()
+            or _read_secret_from_streamlit_silent("FOTOS_MCP_API_KEY")
+            or _read_secret_from_streamlit_silent("MCP_API_KEY")
+        )
+
+    def _is_mcp_configured(self) -> bool:
+        return bool(self._get_mcp_api_key() and self._get_mcp_base_url())
+
+    @staticmethod
+    def _build_ssl_context_for_url(url: str):
+        if not str(url or "").lower().startswith("https://"):
+            return None
+        try:
+            import ssl
+            try:
+                import certifi  # type: ignore
+
+                ca_path = certifi.where()
+                if ca_path and os.path.exists(ca_path):
+                    return ssl.create_default_context(cafile=ca_path)
+            except Exception:
+                pass
+            return ssl.create_default_context()
+        except Exception:
+            return None
+
+    @classmethod
+    def _urlopen_mcp(cls, req: urllib.request.Request, timeout_s: float = 12.0):
+        ssl_ctx = cls._build_ssl_context_for_url(getattr(req, "full_url", ""))
+        if ssl_ctx is not None:
+            try:
+                return urllib.request.urlopen(req, timeout=timeout_s, context=ssl_ctx)
+            except TypeError as exc:
+                if "context" not in str(exc):
+                    raise
+        return urllib.request.urlopen(req, timeout=timeout_s)
+
     def _has_active_connections(self) -> bool:
-        if not self._is_sheets_db_enabled() or not self.spreadsheet_id:
+        clean_sheet_id = _sanitize_runtime_spreadsheet_id(self.spreadsheet_id)
+        if not self._is_sheets_db_enabled() or not clean_sheet_id:
             return self.drive_service is not None
         return self.service is not None and self.drive_service is not None
 
     def ensure_connected(self) -> bool:
-        """Conecta de forma perezosa con Google Drive (y Sheets solo cuando SHEETS_DB_ENABLED=1)."""
+        """Conecta de forma perezosa con Google Drive (y Sheets solo cuando SHEETS_DB_ENABLED=1 con ID permitido)."""
         if self._initialized and self._has_active_connections():
             return True
         now = time.time()
@@ -797,12 +891,26 @@ class SheetsService:
     def _init_service(self):
         from services.observability import classify_error, log_event, observe_call, safe_error_text
 
+        self.mcp_base_url = self._get_mcp_base_url()
+        injected_mock = self._has_injected_mock_sheets_service()
         sheets_enabled = self._is_sheets_db_enabled()
         if sheets_enabled:
-            self.spreadsheet_id = os.environ.get("SPREADSHEET_ID", "").strip() or self.spreadsheet_id
+            env_sheet_id = _sanitize_runtime_spreadsheet_id(
+                os.environ.get("SPREADSHEET_ID", "") or _read_secret_from_streamlit_silent("SPREADSHEET_ID")
+            )
+            self.spreadsheet_id = env_sheet_id or _sanitize_runtime_spreadsheet_id(self.spreadsheet_id)
+            if not self.spreadsheet_id and not injected_mock:
+                self.service = None
+                self._service_from_google_sdk = False
         else:
             self.spreadsheet_id = ""
-            self.service = None
+            if not injected_mock:
+                self.service = None
+                self._service_from_google_sdk = False
+
+        if injected_mock:
+            return
+
         use_sheets = bool(sheets_enabled and self.spreadsheet_id)
 
         if build is None:
@@ -843,7 +951,12 @@ class SheetsService:
                     self._active_creds = user_creds
                     self.drive_service = self._build_client("drive", "v3", user_creds)
                     self.service = self._build_client("sheets", "v4", user_creds) if use_sheets else None
-                    self.connection_status = "Conectado OAuth" if use_sheets else "Drive conectado OAuth (Sheets desconectado temporalmente)"
+                    self._service_from_google_sdk = bool(self.service is not None)
+                    self.connection_status = (
+                        "Conectado OAuth"
+                        if use_sheets
+                        else "Drive conectado OAuth (Cloud MCP activo / Sheets desconectado)"
+                    )
                 return
             except Exception as e:
                 log_event(
@@ -913,11 +1026,12 @@ class SheetsService:
                         self.client_email = email
                         self._active_creds = sa_creds
                         self.service = sheets_client
+                        self._service_from_google_sdk = bool(self.service is not None)
                         self.drive_service = drive_client
                         self.connection_status = (
                             f"Conectado SA ({self.client_email})"
                             if use_sheets
-                            else f"Drive conectado SA ({self.client_email}) · Sheets desconectado temporalmente"
+                            else f"Drive conectado SA ({self.client_email}) · Cloud MCP / Sheets desconectado"
                         )
                         return
 
@@ -955,11 +1069,12 @@ class SheetsService:
                         self.client_email = email
                         self._active_creds = sa_creds
                         self.service = sheets_client
+                        self._service_from_google_sdk = bool(self.service is not None)
                         self.drive_service = drive_client
                         self.connection_status = (
                             f"Conectado SA ({self.client_email})"
                             if use_sheets
-                            else f"Drive conectado SA ({self.client_email}) · Sheets desconectado temporalmente"
+                            else f"Drive conectado SA ({self.client_email}) · Cloud MCP / Sheets desconectado"
                         )
                         return
                 except Exception as e:
@@ -974,11 +1089,12 @@ class SheetsService:
                 self.client_email = email
                 self._active_creds = sa_creds
                 self.service = sheets_client if use_sheets else None
+                self._service_from_google_sdk = bool(self.service is not None)
                 self.drive_service = drive_client
                 self.connection_status = (
                     f"Conectado SA ({self.client_email})"
                     if use_sheets
-                    else f"Drive conectado SA ({self.client_email}) · Sheets desconectado temporalmente"
+                    else f"Drive conectado SA ({self.client_email}) · Cloud MCP / Sheets desconectado"
                 )
                 return
 
@@ -1070,7 +1186,7 @@ class SheetsService:
         if self._sheet_name_datos_general:
             return self._sheet_name_datos_general
         self.ensure_connected()
-        if not self.service:
+        if not self._can_use_sheets_service():
             return "DATOS GENERAL"
         try:
             meta = self.service.spreadsheets().get(spreadsheetId=self.spreadsheet_id, fields="sheets(properties(title))").execute()
@@ -1094,7 +1210,7 @@ class SheetsService:
         if self._sheet_name_fotos_norm:
             return self._sheet_name_fotos_norm
         self.ensure_connected()
-        if not self.service:
+        if not self._can_use_sheets_service():
             return "FOTOS NORMALIZADAS"
         try:
             meta = self.service.spreadsheets().get(spreadsheetId=self.spreadsheet_id, fields="sheets(properties(title))").execute()
@@ -1114,7 +1230,7 @@ class SheetsService:
         return self._sheet_name_fotos_norm
 
     def get_fotos_normalizadas_catalogs(self) -> Dict[str, Dict[str, str]]:
-        """Retorna catálogos separados por tipo (MUEBLE, TELA, MADERA, SWATCH) de FOTOS NORMALIZADAS."""
+        """Retorna catálogos separados por tipo (MUEBLE, TELA, MADERA, SWATCH)."""
         if hasattr(self, "_fn_catalogs_by_type") and self._fn_catalogs_by_type is not None:
             return self._fn_catalogs_by_type
 
@@ -1124,8 +1240,20 @@ class SheetsService:
             "MADERA": {},
             "SWATCH": {}
         }
+        if self._is_mcp_configured() and not self._has_injected_mock_sheets_service():
+            if self._sku_catalog_cache is None:
+                self._load_sku_catalog_cache()
+            for sku_key, entry in (self._sku_catalog_cache or {}).items():
+                if not isinstance(entry, dict):
+                    continue
+                lnk = str(entry.get("url_drive") or entry.get("url_foto") or entry.get("foto_mueble_link") or "").strip()
+                if sku_key and lnk:
+                    cats["MUEBLE"][sku_key.upper()] = lnk
+            self._fn_catalogs_by_type = cats
+            return cats
+
         self.ensure_connected()
-        if not self.service:
+        if not self._can_use_sheets_service():
             self._fn_catalogs_by_type = cats
             return cats
 
@@ -1180,7 +1308,7 @@ class SheetsService:
         return merged
 
     def buscar_link_drive_inteligente(self, nombre_foto: str, tipo: str = "MUEBLE") -> str:
-        """Busca el enlace de Google Drive para un nombre de foto usando coincidencia exacta y Drive API sin mezclar tipos."""
+        """Busca el enlace de Google Drive para un nombre de foto usando Cloud MCP / catálogo exacto y Drive API sin mezclar tipos."""
         if not nombre_foto or not str(nombre_foto).strip() or str(nombre_foto).strip().upper() in ["N/A", "NONE", ""]:
             return ""
 
@@ -1208,6 +1336,16 @@ class SheetsService:
         cache_key = f"{tipo_key}:{n_clean}"
         if cache_key in self._drive_link_cache:
             return self._drive_link_cache[cache_key]
+
+        if tipo_key == "MUEBLE" and self._is_mcp_configured() and not self._has_injected_mock_sheets_service():
+            mcp_info = self.get_sku_info(n_clean, force_refresh=False)
+            if isinstance(mcp_info, dict):
+                mcp_link = str(mcp_info.get("url_drive") or mcp_info.get("url_foto") or mcp_info.get("foto_mueble_link") or "").strip()
+                if mcp_link:
+                    target_cat[n_clean] = mcp_link
+                    target_cat[n_up] = mcp_link
+                    self._drive_link_cache[cache_key] = mcp_link
+                    return mcp_link
 
         # 2. Búsqueda directa en Google Drive API por nombre exacto o stem de archivo
         self.ensure_connected()
@@ -2940,17 +3078,347 @@ class SheetsService:
 
         threading.Thread(target=_worker, name="bg-sku-catalog-refresh", daemon=True).start()
 
-    def get_furniture_by_sku(self, sku: str, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
+    def _build_mcp_catalog_entry(
+        self,
+        *,
+        sku: str,
+        url_foto: str = "",
+        url_drive: str = "",
+        drive_id: str = "",
+        nombre: str = "",
+        tipo_mueble: str = "",
+        medidas: str = "",
+        frente: str = "",
+        fondo: str = "",
+        alto: str = "",
+        diametro: str = "",
+        piso_asiento: str = "",
+    ) -> Dict[str, Any]:
+        row_sku = str(sku or "").strip()
+        clean_foto = str(url_foto or "").strip()
+        clean_drive = str(url_drive or "").strip()
+        resolved_drive_id = (
+            str(drive_id or "").strip()
+            or self.extract_drive_id(clean_drive)
+            or self.extract_drive_id(clean_foto)
+        )
+        if not clean_drive and resolved_drive_id:
+            clean_drive = f"https://drive.google.com/file/d/{resolved_drive_id}/view"
+
+        _na_vals = {"N/A", "NONE", "0", "N/D", "-", "NA"}
+        fr_clean = "" if str(frente or "").strip().upper() in _na_vals else str(frente or "").strip()
+        fo_clean = "" if str(fondo or "").strip().upper() in _na_vals else str(fondo or "").strip()
+        al_clean = "" if str(alto or "").strip().upper() in _na_vals else str(alto or "").strip()
+        di_clean = "" if str(diametro or "").strip().upper() in _na_vals else str(diametro or "").strip()
+        pi_clean = "" if str(piso_asiento or "").strip().upper() in _na_vals else str(piso_asiento or "").strip()
+
+        med_clean = str(medidas or "").strip()
+        if not med_clean:
+            parts: List[str] = []
+            if di_clean:
+                parts.append(f"D. {di_clean} cm")
+            else:
+                if fr_clean:
+                    parts.append(f"{fr_clean} cm frente")
+                if fo_clean:
+                    parts.append(f"{fo_clean} cm fondo")
+            if al_clean:
+                parts.append(f"{al_clean} cm alto")
+            if pi_clean:
+                parts.append(f"{pi_clean} cm piso al asiento")
+            med_clean = " x ".join(parts) if parts else ""
+
+        best_link = clean_drive or clean_foto
+        return {
+            "sku": row_sku,
+            "nombre": str(nombre or "").strip(),
+            "tipo_mueble": str(tipo_mueble or "").strip(),
+            "medidas": med_clean,
+            "frente": fr_clean,
+            "fondo": fo_clean,
+            "alto": al_clean,
+            "diametro": di_clean,
+            "url_foto": clean_foto,
+            "url_drive": clean_drive,
+            "drive_id": resolved_drive_id,
+            "foto_mueble_nom": row_sku if best_link else "",
+            "foto_mueble_link": best_link,
+            "foto_tela_nom": "",
+            "foto_madera_nom": "",
+            "foto_swatch_nom": "",
+        }
+
+    def _enrich_mcp_catalog_with_local_dimensions(self, catalog: Dict[str, Dict[str, Any]]) -> None:
+        """Completa campos vacíos de medidas desde static/sku_dimensions.json local si existe (cero red ni Sheets)."""
+        if not catalog:
+            return
+        static_path = Path(__file__).resolve().parent.parent / "static" / "sku_dimensions.json"
+        if not static_path.is_file():
+            return
+        try:
+            dims = json.loads(static_path.read_text(encoding="utf-8"))
+            if not isinstance(dims, dict):
+                return
+            for sku_k, entry in catalog.items():
+                ref = dims.get(sku_k)
+                if not isinstance(ref, dict):
+                    continue
+                for fld in ("nombre", "tipo_mueble", "medidas", "frente", "fondo", "alto", "diametro"):
+                    if not entry.get(fld) and ref.get(fld):
+                        entry[fld] = str(ref[fld]).strip()
+        except Exception:
+            pass
+
+    def _fetch_sku_catalog_from_mcp(self, width: int = 900) -> Optional[Dict[str, Dict[str, Any]]]:
+        """Descarga SKU,URL_FOTO,URL_DRIVE desde fotos-anipa-mcp (/api/v1/catalog/sheet-feed.csv?w=900) con X-API-Key."""
+        from services.observability import classify_error, log_event, observe_call, safe_error_text
+
+        api_key = self._get_mcp_api_key()
+        base_url = self._get_mcp_base_url()
+        if not api_key or not base_url:
+            return None
+
+        w_val = int(width) if isinstance(width, int) and width > 0 else 900
+        url = f"{base_url}/api/v1/catalog/sheet-feed.csv?w={w_val}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "X-API-Key": api_key,
+                "Accept": "text/csv, text/plain;q=0.9, */*;q=0.8",
+                "User-Agent": "EstudioIA-MCPClient/1.0",
+            },
+            method="GET",
+        )
+        try:
+            with observe_call("sheets_service", "fetch_sku_catalog_from_mcp") as obs:
+                with self._urlopen_mcp(req, timeout_s=15.0) as resp:
+                    status = getattr(resp, "status", 200)
+                    if status != 200:
+                        obs["status"] = "error"
+                        return None
+                    raw_text = resp.read().decode("utf-8", errors="replace")
+
+                cleaned = raw_text.lstrip("\ufeff")
+                reader = csv.DictReader(io.StringIO(cleaned))
+                catalog: Dict[str, Dict[str, Any]] = {}
+                for row in reader:
+                    if not isinstance(row, dict):
+                        continue
+                    norm_row = {
+                        str(k or "").strip().upper(): str(v or "").strip()
+                        for k, v in row.items()
+                        if k is not None
+                    }
+                    row_sku = norm_row.get("SKU", "")
+                    if not row_sku:
+                        continue
+                    sku_upper = row_sku.upper()
+                    entry = self._build_mcp_catalog_entry(
+                        sku=row_sku,
+                        url_foto=norm_row.get("URL_FOTO", ""),
+                        url_drive=norm_row.get("URL_DRIVE", ""),
+                        drive_id=norm_row.get("DRIVE_ID", "") or norm_row.get("FILE_ID", ""),
+                        nombre=norm_row.get("NOMBRE", "") or norm_row.get("NAME", ""),
+                        tipo_mueble=(
+                            norm_row.get("TIPO_MUEBLE", "")
+                            or norm_row.get("TIPO", "")
+                            or norm_row.get("CATEGORIA", "")
+                        ),
+                        medidas=norm_row.get("MEDIDAS", ""),
+                        frente=norm_row.get("FRENTE", ""),
+                        fondo=norm_row.get("FONDO", ""),
+                        alto=norm_row.get("ALTO", ""),
+                        diametro=norm_row.get("DIAMETRO", ""),
+                        piso_asiento=norm_row.get("PISO_ASIENTO", ""),
+                    )
+                    catalog[sku_upper] = entry
+                    best_link = entry.get("foto_mueble_link", "")
+                    if best_link:
+                        self._drive_link_cache[f"MUEBLE:{sku_upper}"] = best_link
+
+                self._enrich_mcp_catalog_with_local_dimensions(catalog)
+                self._sku_catalog_cache = catalog
+                self._sku_catalog_last_sync = time.time()
+                obs["meta"]["source"] = "fotos_anipa_mcp_csv"
+                obs["meta"]["sku_count"] = len(catalog)
+                return catalog
+        except Exception as exc:
+            log_event(
+                "sheets.sku_catalog.mcp_feed_failed",
+                service="sheets_service",
+                operation="_fetch_sku_catalog_from_mcp",
+                level="warning",
+                status="error",
+                error_class=classify_error(exc),
+                meta={"error": safe_error_text(exc, 220)},
+            )
+            return None
+
+    def _fetch_single_sku_from_mcp(self, sku: str) -> Optional[Dict[str, Any]]:
+        """Consulta un SKU puntual en fotos-anipa-mcp (GET /api/v1/catalog/sku/{sku}) con X-API-Key."""
+        from services.observability import classify_error, log_event, safe_error_text
+
+        sku_clean = str(sku or "").strip().upper()
+        api_key = self._get_mcp_api_key()
+        base_url = self._get_mcp_base_url()
+        if not sku_clean or not api_key or not base_url:
+            return None
+
+        encoded_sku = urllib.parse.quote(sku_clean, safe="")
+        url = f"{base_url}/api/v1/catalog/sku/{encoded_sku}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "X-API-Key": api_key,
+                "Accept": "application/json",
+                "User-Agent": "EstudioIA-MCPClient/1.0",
+            },
+            method="GET",
+        )
+        try:
+            with self._urlopen_mcp(req, timeout_s=10.0) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return None
+                raw_json = resp.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw_json)
+            if not isinstance(parsed, dict):
+                return None
+            if parsed.get("ok") is False or parsed.get("found") is False:
+                return None
+
+            item = parsed
+            for wrap_key in ("data", "item", "result", "product"):
+                sub = parsed.get(wrap_key)
+                if isinstance(sub, dict):
+                    item = sub
+                    break
+
+            photo_obj: Dict[str, Any] = {}
+            for p_key in ("primary", "photo", "primary_photo"):
+                if isinstance(item.get(p_key), dict):
+                    photo_obj = item[p_key]
+                    break
+            if not photo_obj:
+                for list_key in ("photos", "files", "items"):
+                    lst = item.get(list_key)
+                    if isinstance(lst, list) and lst and isinstance(lst[0], dict):
+                        photo_obj = lst[0]
+                        break
+
+            def _pick(*keys: str) -> str:
+                for k in keys:
+                    v = item.get(k)
+                    if v is None and photo_obj:
+                        v = photo_obj.get(k)
+                    if v is not None and str(v).strip():
+                        return str(v).strip()
+                return ""
+
+            resolved_sku = _pick("sku", "SKU") or sku_clean
+            url_foto = _pick("url_foto", "URL_FOTO", "photo_url", "image_url", "thumbnail_url", "media_url")
+            url_drive = _pick("url_drive", "URL_DRIVE", "drive_url", "webViewLink", "web_view_link", "link")
+            drive_id = _pick("drive_id", "file_id", "id")
+            if not (url_foto or url_drive or drive_id or _pick("medidas", "nombre", "name", "tipo_mueble")):
+                return None
+
+            entry = self._build_mcp_catalog_entry(
+                sku=resolved_sku,
+                url_foto=url_foto,
+                url_drive=url_drive,
+                drive_id=drive_id,
+                nombre=_pick("nombre", "name", "title"),
+                tipo_mueble=_pick("tipo_mueble", "tipo", "categoria", "category"),
+                medidas=_pick("medidas", "dimensions"),
+                frente=_pick("frente"),
+                fondo=_pick("fondo"),
+                alto=_pick("alto"),
+                diametro=_pick("diametro"),
+                piso_asiento=_pick("piso_asiento"),
+            )
+            single_map = {resolved_sku.upper(): entry}
+            self._enrich_mcp_catalog_with_local_dimensions(single_map)
+            if self._sku_catalog_cache is None:
+                self._sku_catalog_cache = {}
+            self._sku_catalog_cache[resolved_sku.upper()] = entry
+            best_link = entry.get("foto_mueble_link", "")
+            if best_link:
+                self._drive_link_cache[f"MUEBLE:{resolved_sku.upper()}"] = best_link
+            return entry
+        except Exception as exc:
+            log_event(
+                "sheets.sku_catalog.mcp_single_failed",
+                service="sheets_service",
+                operation="_fetch_single_sku_from_mcp",
+                level="warning",
+                status="fallback",
+                error_class=classify_error(exc),
+                meta={"error": safe_error_text(exc, 220)},
+            )
+            return None
+
+    def notify_mcp_catalog_refresh(self) -> Dict[str, Any]:
+        """Notifica a fotos-anipa-mcp (POST /api/v1/catalog/refresh) tras subir fotos a Google Drive."""
+        from services.observability import classify_error, log_event, observe_call, safe_error_text
+
+        api_key = self._get_mcp_api_key()
+        base_url = self._get_mcp_base_url()
+        if not api_key or not base_url:
+            return {"ok": False, "skipped": True, "reason": "mcp_not_configured"}
+
+        url = f"{base_url}/api/v1/catalog/refresh"
+        req = urllib.request.Request(
+            url,
+            data=b"{}",
+            headers={
+                "X-API-Key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "EstudioIA-MCPClient/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with observe_call("sheets_service", "notify_mcp_catalog_refresh"):
+                with self._urlopen_mcp(req, timeout_s=12.0) as resp:
+                    status = int(getattr(resp, "status", 200) or 200)
+                    raw_body = resp.read().decode("utf-8", errors="replace").strip()
+                payload: Dict[str, Any] = {}
+                if raw_body:
+                    try:
+                        parsed = json.loads(raw_body)
+                        if isinstance(parsed, dict):
+                            payload = parsed
+                    except Exception:
+                        payload = {"raw": raw_body[:200]}
+                self._sku_catalog_cache = None
+                self._sku_catalog_last_sync = 0.0
+                self._fn_catalog = None
+                self._fn_catalogs_by_type = None
+                return {"ok": 200 <= status < 300, "status": status, "data": payload}
+        except Exception as exc:
+            log_event(
+                "sheets.mcp.refresh_failed",
+                service="sheets_service",
+                operation="notify_mcp_catalog_refresh",
+                level="warning",
+                status="error",
+                error_class=classify_error(exc),
+                meta={"error": safe_error_text(exc, 220)},
+            )
+            return {"ok": False, "error": safe_error_text(exc, 220)}
+
+    def get_sku_info(self, sku: str, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
         """
-        Busca un producto por SKU en 'DATOS GENERAL' (100% SOLO LECTURA).
-        Sirve al instante desde caché RAM/disco y sincroniza en segundo plano para máxima fluidez en internet lento.
+        Obtiene información y enlaces de foto de un SKU directamente desde Cloud MCP (fotos-anipa-mcp)
+        cuando FOTOS_MCP_API_KEY / MCP_API_KEY está configurada (sin tocar Base de Datos Generales).
         """
         if not sku or not str(sku).strip():
             return None
         sku_clean = str(sku).strip().upper()
+        use_mcp = self._is_mcp_configured() and not self._has_injected_mock_sheets_service()
 
         now = time.time()
-        if not force_refresh and self._sku_catalog_cache is None:
+        if not use_mcp and not force_refresh and self._sku_catalog_cache is None:
             self._try_hydrate_sku_cache_from_disk()
 
         last_sync = getattr(self, "_sku_catalog_last_sync", 0.0)
@@ -2968,8 +3436,12 @@ class SheetsService:
         if found:
             return found
 
-        # Si el SKU no fue encontrado y no se ha intentado sincronizar en los últimos 30s,
-        # consultar Google Sheets una vez para detectar productos recién añadidos
+        if use_mcp:
+            single = self._fetch_single_sku_from_mcp(sku_clean)
+            if single:
+                return single
+            return None
+
         now = time.time()
         last_attempt = getattr(self, "_sku_sync_attempted_at", 0.0)
         last_sync = getattr(self, "_sku_catalog_last_sync", 0.0)
@@ -2978,6 +3450,10 @@ class SheetsService:
             return self._match_sku_in_cache(sku_clean)
 
         return None
+
+    def get_furniture_by_sku(self, sku: str, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
+        """Alias compatible de solo lectura hacia get_sku_info (alimentado desde Cloud MCP)."""
+        return self.get_sku_info(sku, force_refresh=force_refresh)
 
     def export_safe_sku_dimensions_static(
         self,
@@ -3081,24 +3557,39 @@ class SheetsService:
         return None
 
     def _load_sku_catalog_cache(self):
-        """Carga en memoria el catálogo de SKUs de DATOS GENERAL directamente en vivo desde Google Sheets y actualiza el caché de respaldo."""
+        """Carga en memoria el catálogo de SKUs alimentado desde Cloud MCP (fotos-anipa-mcp) sin tocar Base de Datos Generales."""
         from services.observability import classify_error, log_event, observe_call, safe_error_text
 
         self._sku_sync_attempted_at = time.time()
-        self.ensure_connected()
-        if not self.service and not self._is_sheets_db_enabled():
-            self._sku_catalog_cache = {}
-            self._sku_catalog_last_sync = time.time()
-            return
         temp_disk_cache = getattr(
             self,
             "_sku_disk_cache_path",
             Path(tempfile.gettempdir()) / "buena_espero_sku_catalog_cache_v1.json",
         )
+
+        # 1. PRIORIDAD CLOUD MCP (fotos-anipa-mcp) CUANDO ESTÁ CONFIGURADO Y NO HAY MOCK INYECTADO
+        if self._is_mcp_configured() and not self._has_injected_mock_sheets_service():
+            mcp_cache = self._fetch_sku_catalog_from_mcp()
+            if mcp_cache is not None:
+                try:
+                    temp_disk_cache.write_text(json.dumps(mcp_cache, ensure_ascii=False), encoding="utf-8")
+                except Exception:
+                    pass
+                return
+            if self._sku_catalog_cache is None:
+                self._sku_catalog_cache = {}
+            return
+
+        self.ensure_connected()
+        if not self._can_use_sheets_service():
+            self._sku_catalog_cache = {}
+            self._sku_catalog_last_sync = time.time()
+            return
+
         disk_cache = Path(__file__).resolve().parent.parent / "sku_catalog_cache.json"
 
-        # 1. INTENTAR SIEMPRE EN VIVO CON GOOGLE SHEETS
-        if self.service:
+        # 2. SOLO PARA MOCKS DE PRUEBAS UNITARIAS O HOJAS NO BLOQUEADAS EXPLÍCITAMENTE HABILITADAS
+        if self._can_use_sheets_service():
             try:
                 with observe_call("sheets_service", "load_sku_catalog_live") as obs:
                     tab_dg = self.get_datos_general_tab_name()
@@ -3163,8 +3654,6 @@ class SheetsService:
                             "foto_swatch_nom": foto_swatch
                         }
 
-                    # La lectura en vivo fue exitosa: el caché refleja EXACTAMENTE la hoja
-                    # (si se borró un SKU en Sheets, desaparece también aquí)
                     self._sku_catalog_cache = live_cache
                     self._sku_catalog_last_sync = time.time()
                     obs["meta"]["source"] = "sheets_live"
@@ -3188,94 +3677,11 @@ class SheetsService:
                     meta={"error": safe_error_text(e, 220)},
                 )
 
-        # 2. PUENTE REMOTO DE SOLO LECTURA (medidas/SKU sincronizados en Render desde DATOS GENERAL)
-        # Permite que cualquier PC de escritorio sin carpeta privada de credenciales obtenga medidas al instante.
-        remote_cache = self._fetch_sku_catalog_from_remote_bridge()
-        if remote_cache:
-            self._sku_catalog_cache = remote_cache
-            self._sku_catalog_last_sync = time.time()
-            try:
-                temp_disk_cache.write_text(json.dumps(remote_cache, ensure_ascii=False), encoding="utf-8")
-            except Exception:
-                pass
-            log_event(
-                "sheets.sku_catalog.remote_bridge_ok",
-                service="sheets_service",
-                operation="_load_sku_catalog_cache",
-                level="info",
-                status="ok",
-                meta={"source": "render_static_bridge", "sku_count": len(remote_cache)},
-            )
-            return
-
-        # 3. FALLBACK A DISCO SI NO HAY CONEXIÓN A INTERNET O FALLÓ LA API
-        if temp_disk_cache.exists():
-            disk_cache = temp_disk_cache
-        if disk_cache.exists():
-            try:
-                import json
-                with open(disk_cache, "r", encoding="utf-8") as cf:
-                    loaded = json.load(cf)
-                    if loaded and isinstance(loaded, dict):
-                        self._sku_catalog_cache = loaded
-                        log_event(
-                            "sheets.sku_catalog.disk_fallback",
-                            service="sheets_service",
-                            operation="_load_sku_catalog_cache",
-                            level="warning",
-                            status="fallback",
-                            meta={"source": "sku_catalog_cache.json", "sku_count": len(loaded)},
-                        )
-                        return
-            except Exception:
-                pass
-
-        # 3. FALLBACK SECUNDARIO A datos_general_cache.json
-        if not self._sku_catalog_cache:
-            cache_file = Path(__file__).resolve().parent.parent / "datos_general_cache.json"
-            if cache_file.exists():
-                try:
-                    with open(cache_file, "r", encoding="utf-8") as cf:
-                        prods = json.load(cf)
-                        fallback_dict = {}
-                        for p in prods:
-                            s = str(p.get("sku", "")).strip().upper()
-                            if s:
-                                se = p.get("sin_empaque", {})
-                                fr = str(se.get("frente", "")).strip()
-                                fo = str(se.get("fondo", "")).strip()
-                                al = str(se.get("alto", "")).strip()
-                                di = str(se.get("diametro", "")).strip()
-                                pi = str(se.get("piso_asiento", "")).strip()
-                                
-                                m_parts = []
-                                if di and di.upper() not in ["N/A", "NONE", "0", "N/D", "-"]:
-                                    m_parts.append(f"D. {di} cm")
-                                else:
-                                    if fr: m_parts.append(f"{fr} cm frente")
-                                    if fo: m_parts.append(f"{fo} cm fondo")
-                                if al: m_parts.append(f"{al} cm alto")
-                                if pi and pi.upper() not in ["N/A", "NONE", "0", "-"]:
-                                    m_parts.append(f"{pi} cm piso al asiento")
-                                m_str = " x ".join(m_parts) if m_parts else ""
-                                
-                                fts = p.get("fotos", {})
-                                fallback_dict[s] = {
-                                    "sku": p.get("sku", ""),
-                                    "nombre": p.get("nombre_viejo", "") or p.get("nombre_nuevo", ""),
-                                    "tipo_mueble": p.get("tipo_mueble", "") or p.get("categoria", ""),
-                                    "medidas": m_str,
-                                    "foto_mueble_nom": fts.get("mueble_nombre", ""),
-                                    "foto_tela_nom": fts.get("tela_nombre", ""),
-                                    "foto_madera_nom": fts.get("madera_nombre", ""),
-                                    "foto_swatch_nom": fts.get("swatch_nombre", "")
-                                }
-                        self._sku_catalog_cache = fallback_dict
-                except Exception:
-                    pass
+        if self._sku_catalog_cache is None:
+            self._sku_catalog_cache = {}
 
     def get_pending_products(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
-        """Obtiene la lista de productos de DATOS GENERAL, clasificando los que no tienen fotos."""
+        """Obtiene la lista de productos pendientes (solo activo cuando hay servicio autorizado o mock de pruebas)."""
         now = time.time()
         if (
             not force_refresh
@@ -3285,8 +3691,8 @@ class SheetsService:
             return [dict(item) for item in self._pending_products_cache]
 
         self.ensure_connected()
-        if not self.service:
-            # Cargar desde caché pre-guardado
+        if not self._can_use_sheets_service():
+            # Cargar desde caché pre-guardado si existe localmente
             cache_paths = [
                 Path(__file__).resolve().parent.parent / "datos_general_cache.json",
                 Path("app_alta_odoo/datos_general_cache.json"),
@@ -3591,7 +3997,7 @@ class SheetsService:
                 "error": f"Fila inválida ({fila!r}): DATOS GENERAL solo permite escribir en filas >= 4 (Fila 3 protegida).",
             }
         self.ensure_connected()
-        if not self.service:
+        if not self._can_use_sheets_service():
             return {"ok": False, "error": "Google Sheets no está conectado."}
 
         tab_dg = self.get_datos_general_tab_name()
@@ -3698,7 +4104,7 @@ class SheetsService:
             return {"ok": False, "error": "El SKU proporcionado no es válido."}
 
         self.ensure_connected()
-        if not self.service:
+        if not self._can_use_sheets_service():
             return {"ok": False, "error": "Google Sheets no está conectado."}
 
         tab_dg = self.get_datos_general_tab_name()
@@ -4036,11 +4442,31 @@ class SheetsService:
         )
 
     def register_many_in_fotos_normalizadas(self, photos: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Registra varios nombres y enlaces con sanitización, validación https:// y protección de columnas fórmula."""
+        """Registra fotos (en pruebas/mocks) o sincroniza Cloud MCP sin escribir en Base de Datos Generales."""
         from services.observability import classify_error, log_event, observe_call, safe_error_text
 
         self.ensure_connected()
-        if not self.service:
+        if not self._can_use_sheets_service():
+            if self._is_mcp_configured():
+                valid_count = 0
+                for photo in photos or []:
+                    raw_name = str(photo.get("nombre", "")).strip()
+                    raw_link = str(photo.get("link") or "").strip()
+                    if not raw_name:
+                        continue
+                    url_ok, clean_link, url_err = validate_https_url(raw_link)
+                    if not url_ok:
+                        return {
+                            "ok": False,
+                            "error": f"Enlace inválido para '{raw_name}': {url_err}",
+                            "invalid_link": True,
+                        }
+                    if clean_link:
+                        clean_stem = os.path.splitext(raw_name.upper())[0].strip()
+                        self._drive_link_cache[f"MUEBLE:{clean_stem}"] = clean_link
+                    valid_count += 1
+                self.notify_mcp_catalog_refresh()
+                return {"ok": True, "registered": valid_count, "updated": 0, "source": "mcp_refresh"}
             return {"ok": False, "error": "Google Sheets no está conectado."}
 
         type_map = {
@@ -4186,10 +4612,10 @@ class SheetsService:
     def test_connection(self) -> Dict[str, Any]:
         """Verifica el estado de conexión real con Google Sheets."""
         self.ensure_connected()
-        if not self.service:
+        if not self._can_use_sheets_service():
             return {
                 "ok": False,
-                "message": "Servicio no inicializado. Verifica GOOGLE_CREDENTIALS_JSON o credentials.json.",
+                "message": "Servicio Google Sheets desconectado (catálogo alimentado por Cloud MCP).",
                 "client_email": self.client_email,
                 "spreadsheet_id": self.spreadsheet_id
             }

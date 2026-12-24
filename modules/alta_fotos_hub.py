@@ -342,7 +342,7 @@ def _render_shared_staging_queue(staging_folder_id: str, staging_label: str) -> 
 
 
 def render_alta_fotos_hub() -> None:
-    """Módulo unificado y compacto de Alta de Fotos y Documentos (Cámara + Drive + Cola Compartida + Sheet + puente a Prompts)."""
+    """Módulo unificado y compacto de Alta de Fotos y Documentos (Cámara + Drive + Cola Compartida + Cloud MCP + puente a Prompts)."""
     from modules.ui_helpers import stage_photo_for_prompts
 
     if "alta_clear_tick" not in st.session_state:
@@ -364,8 +364,6 @@ def render_alta_fotos_hub() -> None:
         st.session_state["alta_sheet_tipo"] = "MUEBLE"
     if "alta_2054" not in st.session_state:
         st.session_state["alta_2054"] = False
-    if "alta_reg" not in st.session_state:
-        st.session_state["alta_reg"] = False
     if "alta_use_cam" not in st.session_state:
         st.session_state["alta_use_cam"] = False
 
@@ -373,7 +371,7 @@ def render_alta_fotos_hub() -> None:
 
     h_title, h_odoo = st.columns([2.4, 0.95], gap="small", vertical_alignment="center")
     with h_title:
-        st.markdown("**🚀 Subida Rápida (Cámara · Drive + Sheet)**")
+        st.markdown("**🚀 Subida Rápida (Cámara · Drive)**")
     with h_odoo:
         if st.button("📦 Abrir Alta de Odoo", use_container_width=True, key=f"alta_goto_odoo_{ak}"):
             st.session_state["_pending_active_app"] = "📦 Alta de Odoo"
@@ -405,14 +403,12 @@ def render_alta_fotos_hub() -> None:
                 label_visibility="collapsed",
             )
 
-        o1, o2, o3, o4 = st.columns([1.05, 1.05, 0.85, 0.72], gap="small", vertical_alignment="center")
+        o1, o2, o3 = st.columns([1.15, 0.95, 0.8], gap="small", vertical_alignment="center")
         with o1:
             auto_2054 = st.checkbox("📐 2054×2054 #FFFFFF", key="alta_2054")
         with o2:
-            reg_sheet = st.checkbox("📊 Registrar en Sheet", key="alta_reg")
-        with o3:
             use_cam = st.checkbox("📷 Tomar foto", key="alta_use_cam")
-        with o4:
+        with o3:
             if st.button("🗑️ Limpiar", use_container_width=True, key=f"alta_clr_{ak}"):
                 _clear_alta_form(ak)
 
@@ -471,7 +467,7 @@ def render_alta_fotos_hub() -> None:
 
             with b_drive:
                 go_drive = st.button(
-                    f"🚀 Subir {n_files} archivo{plural} a Drive + Sheet",
+                    f"🚀 Subir {n_files} archivo{plural} a Drive",
                     type="primary",
                     use_container_width=True,
                     key=f"alta_go_{ak}",
@@ -514,10 +510,10 @@ def render_alta_fotos_hub() -> None:
                 folder_id, _ = dest_folders[dest_lbl]
                 ok_links: List[Tuple[str, str, bool, str]] = []
                 errs: List[str] = []
-                with st.spinner("Subiendo a Drive (con permiso público por enlace) y registrando en Sheet..."):
+                with st.spinner("Subiendo a Drive (con permiso público por enlace)..."):
                     for idx_f, (orig_name, raw_bytes) in enumerate(selected_files, start=1):
                         file_is_img = is_image_filename(orig_name)
-                        out_fname, out_stem = resolve_upload_filename(
+                        out_fname, _ = resolve_upload_filename(
                             orig_name, target_stem, idx_f, len(selected_files), auto_2054 and file_is_img
                         )
                         try:
@@ -540,13 +536,12 @@ def render_alta_fotos_hub() -> None:
                             is_pub, perm_msg = sheets_service._last_permission_status.get(
                                 fid, (False, "Permiso no verificado")
                             )
-                            if reg_sheet and file_is_img and sheets_service.spreadsheet_id:
-                                sheets_service.register_in_fotos_normalizadas(sheet_tipo, out_stem, link)
                             ok_links.append((out_fname, link, is_pub, perm_msg))
                         except Exception as exc:  # noqa: BLE001
                             errs.append(f"{out_fname}: {exc}")
 
                 if ok_links:
+                    sheets_service.notify_mcp_catalog_refresh()
                     _invalidate_all_studio_caches_safe()
                     st.success(f"✅ {len(ok_links)} archivo(s) subido(s) con nombre exacto.")
                     for nm, lnk, is_pub, p_msg in ok_links:
@@ -580,6 +575,7 @@ def render_alta_fotos_hub() -> None:
                             q_err.append(f"{out_fname}: {exc}")
 
                 if q_ok:
+                    sheets_service.notify_mcp_catalog_refresh()
                     _invalidate_all_studio_caches_safe()
                     st.success(f"☁️ {len(q_ok)} archivo(s) disponibles ahora en todos tus dispositivos.")
                     for nm, lnk in q_ok:

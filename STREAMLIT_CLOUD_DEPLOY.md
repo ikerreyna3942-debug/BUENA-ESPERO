@@ -18,6 +18,8 @@ Pega el siguiente bloque en el cuadro de **Secrets** (formato TOML) con tus cred
 ```toml
 GEMINI_API_KEY = "TU_API_KEY_DE_GOOGLE_AI_STUDIO"
 GOOGLE_OAUTH_CREDENTIALS_JSON = '{"token":"...","refresh_token":"...","client_id":"...","client_secret":"..."}'
+FOTOS_MCP_BASE_URL = "https://web-production-16e99775.up.railway.app"
+FOTOS_MCP_API_KEY = "TU_API_KEY_DE_FOTOS_ANIPA_MCP"
 SHEETS_DB_ENABLED = "0"
 SPREADSHEET_ID = ""
 ```
@@ -30,8 +32,8 @@ SPREADSHEET_ID = ""
 
 ## 3. Desplegar y verificar
 1. Pulsa **Deploy!** y espera ~2 minutos mientras instala `requirements.txt`.
-2. Cuando abra la app (`🤖 V8` por defecto):
-   - Escribe un **SKU** → debe llenar tipo de mueble y medidas desde Google Sheets.
+2. Cuando abra la app (`🍌 V9 · NB3` por defecto):
+   - Escribe un **SKU** → consulta catálogo y fotos desde Cloud MCP (`fotos-anipa-mcp`) sin conectarse a `Base de Datos Generales`.
    - Selecciona una foto de mueble + una tela → las miniaturas cargan al instante y el botón **🖼️ Copiar foto** descarga la imagen completa bajo demanda (`/media/...`) sin saturar el ancho de banda.
    - Pulsa **🚀 Catálogo** o **↘️ 3/4 Derecha** para generar los prompts.
 
