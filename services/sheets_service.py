@@ -38,7 +38,7 @@ except Exception as e:
 
 LEGACY_BASE_DATOS_GENERALES_ID = "1ZCLZppO5AH06Wp2gVuxMoaeX3oJwVHgTjRZ7hlqb6eg"
 BLOCKED_LEGACY_SPREADSHEET_IDS = frozenset({LEGACY_BASE_DATOS_GENERALES_ID})
-DEFAULT_FOTOS_MCP_BASE_URL = "https://web-production-16e99775.up.railway.app"
+DEFAULT_FOTOS_MCP_BASE_URL = "https://fotos-anipa.kevin-reyna.workers.dev"
 
 
 def _is_blocked_legacy_spreadsheet_id(raw_id: Any) -> bool:
@@ -59,7 +59,8 @@ def _sanitize_runtime_spreadsheet_id(raw_id: Any) -> str:
 SHEETS_DB_ENABLED = os.environ.get("SHEETS_DB_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
 DEFAULT_SPREADSHEET_ID = _sanitize_runtime_spreadsheet_id(os.environ.get("SPREADSHEET_ID", "")) if SHEETS_DB_ENABLED else ""
 FOTOS_MCP_BASE_URL = (
-    os.environ.get("FOTOS_MCP_BASE_URL", "").strip()
+    os.environ.get("FOTOS_MCP_URL", "").strip()
+    or os.environ.get("FOTOS_MCP_BASE_URL", "").strip()
     or os.environ.get("MCP_BASE_URL", "").strip()
     or DEFAULT_FOTOS_MCP_BASE_URL
 ).rstrip("/")
@@ -813,8 +814,10 @@ class SheetsService:
 
     def _get_mcp_base_url(self) -> str:
         raw = (
-            os.environ.get("FOTOS_MCP_BASE_URL", "").strip()
+            os.environ.get("FOTOS_MCP_URL", "").strip()
+            or os.environ.get("FOTOS_MCP_BASE_URL", "").strip()
             or os.environ.get("MCP_BASE_URL", "").strip()
+            or _read_secret_from_streamlit_silent("FOTOS_MCP_URL")
             or _read_secret_from_streamlit_silent("FOTOS_MCP_BASE_URL")
             or _read_secret_from_streamlit_silent("MCP_BASE_URL")
             or DEFAULT_FOTOS_MCP_BASE_URL

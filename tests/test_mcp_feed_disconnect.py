@@ -145,7 +145,7 @@ class TestMcpFeedAndLegacySheetDisconnect(unittest.TestCase):
     def test_default_mcp_url_and_secret_resolution(self) -> None:
         self.assertEqual(
             DEFAULT_FOTOS_MCP_BASE_URL,
-            "https://web-production-16e99775.up.railway.app",
+            "https://fotos-anipa.kevin-reyna.workers.dev",
         )
         svc = SheetsService()
         clean_env = {
@@ -156,7 +156,7 @@ class TestMcpFeedAndLegacySheetDisconnect(unittest.TestCase):
         with mock.patch.dict(os.environ, clean_env, clear=True), mock.patch.object(
             ss_mod, "_read_secret_from_streamlit_silent", return_value=""
         ):
-            self.assertEqual(svc._get_mcp_base_url(), "https://web-production-16e99775.up.railway.app")
+            self.assertEqual(svc._get_mcp_base_url(), "https://fotos-anipa.kevin-reyna.workers.dev")
             self.assertEqual(svc._get_mcp_api_key(), "")
             self.assertFalse(svc._is_mcp_configured())
 
@@ -176,7 +176,7 @@ class TestMcpFeedAndLegacySheetDisconnect(unittest.TestCase):
     def test_fetch_sku_catalog_from_mcp_parses_sheet_feed_csv_and_populates_cache(self) -> None:
         csv_body = (
             "\ufeffSKU,URL_FOTO,URL_DRIVE\n"
-            "SOFA-001,https://web-production-16e99775.up.railway.app/media/sofa001?w=900,"
+            "SOFA-001,https://fotos-anipa.kevin-reyna.workers.dev/media/sofa001?w=900,"
             "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view\n"
             "MESA-202,https://lh3.googleusercontent.com/d/1ZyXwVuTsRqPoNmLkJiHgFeDcBa=w900,"
             "https://drive.google.com/file/d/1ZyXwVuTsRqPoNmLkJiHgFeDcBa/view\n"
@@ -205,7 +205,7 @@ class TestMcpFeedAndLegacySheetDisconnect(unittest.TestCase):
             req = captured_requests[0]
             self.assertEqual(
                 req.full_url,
-                "https://web-production-16e99775.up.railway.app/api/v1/catalog/sheet-feed.csv?w=900",
+                "https://fotos-anipa.kevin-reyna.workers.dev/api/v1/catalog/sheet-feed.csv?w=900",
             )
             self.assertEqual(req.get_method(), "GET")
             self.assertEqual(req.get_header("X-api-key"), "mcp_test_key_feed_99")
@@ -220,7 +220,7 @@ class TestMcpFeedAndLegacySheetDisconnect(unittest.TestCase):
             self.assertEqual(sofa["sku"], "SOFA-001")
             self.assertEqual(
                 sofa["url_foto"],
-                "https://web-production-16e99775.up.railway.app/media/sofa001?w=900",
+                "https://fotos-anipa.kevin-reyna.workers.dev/media/sofa001?w=900",
             )
             self.assertEqual(
                 sofa["url_drive"],
