@@ -23,7 +23,7 @@ services:
       - key: GOOGLE_CREDENTIALS_JSON
         sync: false
       - key: FOTOS_MCP_BASE_URL
-        value: https://web-production-16e99775.up.railway.app
+        value: https://fotos-anipa.kevin-reyna.workers.dev
       - key: FOTOS_MCP_API_KEY
         sync: false
       - key: SHEETS_DB_ENABLED

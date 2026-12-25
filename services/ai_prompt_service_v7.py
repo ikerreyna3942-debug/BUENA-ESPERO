@@ -20,7 +20,6 @@ import concurrent.futures
 import io
 import json
 import os
-import random
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -350,12 +349,6 @@ class AIPromptServiceV7:
                 meta={"error": safe_error_text(e, 220)},
             )
             return None
-
-    @staticmethod
-    def _pil_to_b64_jpeg(img: Image.Image, quality: int = 85) -> str:
-        buf = io.BytesIO()
-        img.convert("RGB").save(buf, format="JPEG", quality=quality, optimize=True)
-        return base64.b64encode(buf.getvalue()).decode("utf-8")
 
     def _call_gemini(
         self,

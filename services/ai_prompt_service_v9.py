@@ -19,7 +19,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 
-from services.ai_prompt_service_v7 import ALL_SINGLE_VIEWS, CHECKLISTS, MODES, VIEW_IDS
+from services.ai_prompt_service_v7 import ALL_SINGLE_VIEWS, CHECKLISTS, MODES
 from services.ai_prompt_service_v8 import (
     DEFAULT_V8_IMAGE_MODELS,
     AIPromptServiceV8,

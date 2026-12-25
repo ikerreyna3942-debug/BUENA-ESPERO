@@ -83,5 +83,14 @@ jobs:
       - name: Run Web por Marca (Shopify Broadcast-IT) studio tests
         run: python -m unittest tests/test_web_marca.py -v
 
+      - name: Run App photo preset & SKU connection tests
+        run: python -m unittest tests/test_app_photo_and_sku_connection.py -v
+
+      - name: Run MCP feed & legacy sheet disconnect tests
+        run: python -m unittest tests/test_mcp_feed_disconnect.py -v
+
+      - name: Run system navigation buttons tests
+        run: python -m unittest tests/test_system_nav_buttons.py -v
+
       - name: Run Project B Apps Script tests
         run: node --test apps_script/project_b_prompts_odoo.test.mjs

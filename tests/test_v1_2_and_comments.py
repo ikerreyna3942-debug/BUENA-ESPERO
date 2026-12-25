@@ -156,6 +156,12 @@ class TestCommentIntegratorAndActiveModules(unittest.TestCase):
         fake_ss: dict = {}
         st_mod.session_state = fake_ss
         try:
+            fake_ss.update({
+                "pagina_mode_active": True,
+                "web_mode_active": True,
+                "video360_active": True,
+                "sidebar_version": "V1",
+            })
             stage_photo_for_prompts(
                 name="SILLA_CAMARA",
                 filename="SILLA_CAMARA.jpg",
@@ -165,6 +171,12 @@ class TestCommentIntegratorAndActiveModules(unittest.TestCase):
             )
             self.assertEqual(fake_ss.get("_pending_active_app"), "🤖 Prompts + IA")
             self.assertEqual(fake_ss.get("v7_last_photo_stem"), "SILLA_CAMARA")
+            self.assertEqual(fake_ss.get("v9_last_photo_stem"), "SILLA_CAMARA")
+            self.assertNotIn("v8_last_photo_stem", fake_ss)
+            self.assertFalse(fake_ss.get("pagina_mode_active"))
+            self.assertFalse(fake_ss.get("web_mode_active"))
+            self.assertFalse(fake_ss.get("video360_active"))
+            self.assertEqual(fake_ss.get("sidebar_version"), "🍌 V9 · NB3")
             staged = fake_ss.get("_pending_prompt_photo")
             self.assertIsInstance(staged, dict)
             self.assertEqual(m_v9._load_catalog_item_bytes(staged), b"\xff\xd8\xff\xe0FAKEJPG")

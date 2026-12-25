@@ -344,29 +344,6 @@ class VideoPromptService:
         except Exception:
             return out_map
 
-    def analyze_single_photo(
-        self,
-        index: int,
-        filename: str,
-        img_bytes: bytes,
-        *,
-        tipo_mueble: str = "",
-        api_key: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Analiza una foto individual reutilizando el analizador ligero por lote."""
-        active_key = (api_key or "").strip() or self.get_api_key()
-        try:
-            jpg_bytes, w, h, approx_hex = _prepare_vision_jpeg(img_bytes, max_dim=_VISION_MAX_DIM)
-            fb = _local_fallback_analysis(
-                index, filename, img_bytes, tipo_mueble=tipo_mueble, precomputed_meta=(w, h, approx_hex)
-            )
-        except Exception:
-            return _local_fallback_analysis(index, filename, img_bytes, tipo_mueble=tipo_mueble)
-        if not active_key:
-            return fb
-        res_map = self._analyze_batch_vision([(index, filename, jpg_bytes, fb)], tipo_mueble=tipo_mueble, api_key=active_key)
-        return res_map.get(index, fb)
-
     def analyze_all_photos_parallel(
         self,
         photos: List[Tuple[str, bytes]],

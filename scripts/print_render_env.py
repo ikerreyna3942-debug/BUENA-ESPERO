@@ -19,7 +19,7 @@ compact_json = json.dumps(json.loads(src.read_text(encoding="utf-8")), separator
 if "--streamlit" in sys.argv[1:]:
     print('GEMINI_API_KEY = "TU_API_KEY_DE_GOOGLE_AI_STUDIO"')
     print(f"GOOGLE_OAUTH_CREDENTIALS_JSON = '{compact_json}'")
-    print('FOTOS_MCP_BASE_URL = "https://web-production-16e99775.up.railway.app"')
+    print('FOTOS_MCP_BASE_URL = "https://fotos-anipa.kevin-reyna.workers.dev"')
     print('FOTOS_MCP_API_KEY = "TU_API_KEY_DE_FOTOS_ANIPA_MCP"')
     print('SHEETS_DB_ENABLED = "0"')
     print('SPREADSHEET_ID = ""')

@@ -2,7 +2,6 @@ from modules.sku_banner import render_sku_autofill_bar
 from modules.ui_helpers import inject_drag_only_uploader_guard, render_copy_button, render_preview_image, load_drive_file_cached
 import os
 import io
-import json
 from pathlib import Path
 import streamlit as st
 from PIL import Image
@@ -259,7 +258,7 @@ def render_prompt_studio():
                 res = st.session_state["last_studio_result"]
                 zip_buffer = io.BytesIO()
                 with zipfile.ZipFile(zip_buffer, "a", zipfile.ZIP_DEFLATED, False) as zip_file:
-                    prompt_txt = res["prompts"].get("google_ai_studio", "") or res["prompts"].get("chatgpt_dalle3", "") or res["prompts"].get("flux_midjourney", "")
+                    prompt_txt = res["prompts"].get("google_ai_studio", "") or res["prompts"].get("dalle_chatgpt", "") or res["prompts"].get("flux_midjourney", "")
                     if prompt_txt:
                         zip_file.writestr(f"prompt_{res.get('mueble_name', 'generado')}.txt", prompt_txt)
                     
@@ -271,9 +270,13 @@ def render_prompt_studio():
                         for i, m in enumerate(m_files):
                             zip_file.writestr(f"1_foto_mueble_{i+1}.jpg", m.getvalue())
                     t = st.session_state.get(f"st_tela_v1_{st.session_state.clear_key_v1}")
-                    if t: zip_file.writestr("2_foto_tela.jpg", t.getvalue())
+                    t_raw = t.getvalue() if t else res.get("tela_bytes")
+                    if t_raw:
+                        zip_file.writestr("2_foto_tela.jpg", t_raw)
                     w = st.session_state.get(f"st_madera_v1_{st.session_state.clear_key_v1}")
-                    if w: zip_file.writestr("3_foto_madera.jpg", w.getvalue())
+                    w_raw = w.getvalue() if w else res.get("madera_bytes")
+                    if w_raw:
+                        zip_file.writestr("3_foto_madera.jpg", w_raw)
                 
                 st.download_button(
                     label="📦 Descargar Kit (Fotos+Prompt)",
@@ -287,13 +290,48 @@ def render_prompt_studio():
             if st.button("🗑️ Borrar", key="btn_clear_studio", use_container_width=True):
                 cur_ck = st.session_state.get("clear_key_v1", 0)
                 saved_mode = st.session_state.get(f"studio_mode_radio_v1_{cur_ck}")
-                keys_to_del = [k for k in list(st.session_state.keys()) if k.startswith(("last_studio_result", "st_", "sb_", "txt_", "sku_", "field_", "rad_", "studio_", "render_", "cp_"))]
+                saved_rad_tela = st.session_state.get(f"rad_tipo_tela_v1_{cur_ck}")
+                saved_rad_mad = st.session_state.get(f"rad_tipo_mad_v1_{cur_ck}")
+                v1_exact_keys = {
+                    "last_studio_result",
+                    "render_generado_v1",
+                    "sku_input_v1",
+                    "field_tipo_v1",
+                    "field_medidas_v1",
+                    "sku_loaded_data_v1",
+                    "sku_last_searched_v1",
+                }
+                v1_prefixes = (
+                    "st_mueble_sel_v1_",
+                    "st_mueble_v1_",
+                    "st_tela_v1_",
+                    "st_madera_v1_",
+                    "st_refs_v1_",
+                    "sb_tela_oficial_v1_",
+                    "sb_madera_oficial_v1_",
+                    "txt_notas_usuario_v1_",
+                    "txt_v_",
+                    "txt_res_",
+                    "cp_v_",
+                    "cp_res_",
+                    "rad_tipo_tela_v1_",
+                    "rad_tipo_mad_v1_",
+                    "studio_mode_radio_v1_",
+                )
+                keys_to_del = [
+                    k for k in list(st.session_state.keys())
+                    if k in v1_exact_keys or k.startswith(v1_prefixes)
+                ]
                 for k in keys_to_del:
                     del st.session_state[k]
                 next_ck = cur_ck + 1
                 st.session_state.clear_key_v1 = next_ck
                 if saved_mode is not None:
                     st.session_state[f"studio_mode_radio_v1_{next_ck}"] = saved_mode
+                if saved_rad_tela is not None:
+                    st.session_state[f"rad_tipo_tela_v1_{next_ck}"] = saved_rad_tela
+                if saved_rad_mad is not None:
+                    st.session_state[f"rad_tipo_mad_v1_{next_ck}"] = saved_rad_mad
                 st.rerun()
 
 
@@ -363,8 +401,6 @@ def render_prompt_studio():
                 key="v1_keep_app_photo",
                 help=APP_PHOTO_HELP_ES,
             )
-        if app_photo_v1:
-            notas_usuario = f"{notas_usuario}\n{APP_PHOTO_DIRECTIVE_EN}".strip() if notas_usuario else APP_PHOTO_DIRECTIVE_EN
 
 
 
@@ -561,6 +597,8 @@ def render_prompt_studio():
             placeholder="Ej: Mantener cojines en tono marfil, respetar proporciones...",
             key=f"txt_notas_usuario_v1_{st.session_state.clear_key_v1}"
         )
+        if app_photo_v1:
+            notas_usuario = f"{notas_usuario}\n{APP_PHOTO_DIRECTIVE_EN}".strip() if notas_usuario else APP_PHOTO_DIRECTIVE_EN
         st.markdown("<br>", unsafe_allow_html=True)
 
         btn_label = "⚡ GENERAR PROMPT MEJORA HD" if modo_sel == "Aumento HD" else "⚡ GENERAR PROMPT CAMBIO DE COLOR"
@@ -990,10 +1028,10 @@ def render_prompt_studio():
                     copy_photos_v1.append((getattr(_mup, "name", "mueble.jpg"), _mup.getvalue()))
                 except Exception:
                     pass
-            if 'tela_bytes_final' in locals() and tela_bytes_final:
-                copy_photos_v1.append(("Tela.jpg", tela_bytes_final))
-            if 'madera_bytes_final' in locals() and madera_bytes_final:
-                copy_photos_v1.append(("Madera.jpg", madera_bytes_final))
+            if tela_bytes:
+                copy_photos_v1.append((tela_name or "Tela.jpg", tela_bytes))
+            if madera_bytes:
+                copy_photos_v1.append((madera_name or "Madera.jpg", madera_bytes))
             for _rup in (v1_refs_up or []):
                 try:
                     copy_photos_v1.append((f"Ejemplo_{getattr(_rup, 'name', 'ref.jpg')}", _rup.getvalue()))

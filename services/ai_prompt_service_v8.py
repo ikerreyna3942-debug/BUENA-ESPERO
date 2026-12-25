@@ -29,7 +29,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 from services.ai_prompt_service_v7 import (
     ALL_SINGLE_VIEWS,
@@ -48,7 +48,6 @@ from services.fabric_composer_v8 import (
     _apply_ratio_preserving_rgb_ceiling,
     _has_v8_specific_width_hint,
     _infer_cutout_width_cm_from_bytes_v8,
-    _to_rgb_white_safe,
     analyze_fabric_multitone_v8,
     build_v8_conditioning_canvas,
     calibrate_fabric_lightness_v8,

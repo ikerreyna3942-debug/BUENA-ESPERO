@@ -18,7 +18,7 @@ Pega el siguiente bloque en el cuadro de **Secrets** (formato TOML) con tus cred
 ```toml
 GEMINI_API_KEY = "TU_API_KEY_DE_GOOGLE_AI_STUDIO"
 GOOGLE_OAUTH_CREDENTIALS_JSON = '{"token":"...","refresh_token":"...","client_id":"...","client_secret":"..."}'
-FOTOS_MCP_BASE_URL = "https://web-production-16e99775.up.railway.app"
+FOTOS_MCP_BASE_URL = "https://fotos-anipa.kevin-reyna.workers.dev"
 FOTOS_MCP_API_KEY = "TU_API_KEY_DE_FOTOS_ANIPA_MCP"
 SHEETS_DB_ENABLED = "0"
 SPREADSHEET_ID = ""

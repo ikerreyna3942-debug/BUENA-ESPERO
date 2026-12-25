@@ -133,10 +133,18 @@ function spawnBackendAndWait(timeoutMs = 35000) {
         try {
           const evt = JSON.parse(line);
           if (evt && evt.event === 'listening' && evt.url) {
-            const ok = await checkHealthOnce(evt.url);
-            finishOk(evt.url);
-            if (!ok) {
-              // Main window reload handles brief startup races if any
+            let ok = false;
+            for (let attempt = 0; attempt < 5; attempt++) {
+              ok = await checkHealthOnce(evt.url);
+              if (ok) break;
+              await new Promise((r) => setTimeout(r, 400));
+            }
+            if (ok) {
+              finishOk(evt.url);
+            } else {
+              const msg = `El backend local respondió en ${evt.url}, pero falló la verificación /_stcore/health tras 5 intentos.`;
+              console.error('[EstudioIA]', msg);
+              finishErr(new Error(msg));
             }
           } else if (evt && evt.event === 'error') {
             finishErr(new Error(evt.error || 'Error iniciando backend local'));
@@ -304,6 +312,20 @@ function createMainWindow(targetUrl) {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+
+  let loadRetries = 0;
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    console.error(`[EstudioIA] did-fail-load (${errorCode}): ${errorDescription} (${validatedURL})`);
+    if (loadRetries < 3 && mainWindow && !mainWindow.isDestroyed()) {
+      loadRetries += 1;
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.loadURL(targetUrl);
+        }
+      }, 600);
+    }
   });
 
   mainWindow.loadURL(targetUrl);

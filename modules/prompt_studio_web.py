@@ -55,7 +55,6 @@ def _clear_web_form_state() -> None:
     st.session_state.pop(f"web_drive_sel_{old_ck}", None)
     st.session_state.pop(f"web_drive_fabric_{old_ck}", None)
     st.session_state.pop(f"web_drive_wood_{old_ck}", None)
-    st.session_state.pop(f"web_mat_mode_{old_ck}", None)
     st.session_state.pop("sku_loaded_data_web", None)
     st.session_state.pop("sku_last_searched_web", None)
     st.session_state["_web_reset_sku_widgets"] = True
@@ -225,10 +224,12 @@ section[data-testid="stFileUploaderDropzone"] {
                 )
             with c_mat:
                 mat_opts = ["Original (sin cambio)", "🧵 Cambio de tela", "🪵 Cambio de madera", "🧵+🪵 Tela y madera"]
+                if st.session_state.get("web_keep_mat_mode") not in mat_opts:
+                    st.session_state["web_keep_mat_mode"] = mat_opts[0]
                 mat_sel = st.selectbox(
                     "Material",
                     mat_opts,
-                    key=f"web_mat_mode_{ck}",
+                    key="web_keep_mat_mode",
                     label_visibility="collapsed",
                 )
                 want_fabric = mat_sel in ("🧵 Cambio de tela", "🧵+🪵 Tela y madera")

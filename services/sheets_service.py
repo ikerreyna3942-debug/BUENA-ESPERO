@@ -91,6 +91,13 @@ FOTOS_ODOO_OTROS_ID = "13inkyy1ZfGn7yD0ceSr6RSMquaA3OBO1"
 FOTOS_BASE_DRIVE_ID = "1jFGFpOocxQs-Wbq9pMgegB_ard-dUZDr"
 TELAS_DRIVE_ID = "1JKJPXcnPFPeoUOo_mBIUyl_KXM0Fn3Ul"
 MADERAS_DRIVE_ID = "1Jq2u1A6-xKi1YigUYSIzLauUww_RJ5Lx"
+COTIZACION_EXCLUDED_ARCHIVE_FOLDER_IDS = frozenset({
+    "1c2ImFcJqml1PoR2KHkQw6Wb7okpkgr_m",
+})
+COTIZACION_EXCLUDED_ARCHIVE_FOLDER_NAMES = frozenset({
+    "1.1 ARCHIVADAS",
+    "FOTOS ARCHIVADAS",
+})
 
 DATOS_GENERAL_ALLOWED_COLS = frozenset({
     "A", "C", "D", "E", "F", "G", "H", "I",
@@ -704,10 +711,6 @@ class _BoundedBytesLRU:
             self._thumbs.clear()
             self._thumb_bytes = 0
 
-    def total_bytes(self) -> int:
-        with self._lock:
-            return self._full_bytes + self._thumb_bytes
-
     def __len__(self) -> int:
         with self._lock:
             return len(self._full) + len(self._thumbs)
@@ -1181,17 +1184,6 @@ class SheetsService:
         except Exception:
             pass
 
-    def clear_memory_cache(self):
-        """Limpia los catálogos en memoria y nombres de pestañas para forzar sincronización fresca."""
-        self._fn_catalog = None
-        self._drive_catalog = None
-        self._fn_catalogs_by_type = None
-        self._invalidate_drive_catalog_caches()
-        self._resolved_folder_ids.clear()
-        self._sheet_name_datos_general = None
-        self._sheet_name_fotos_norm = None
-        self._sku_catalog_cache = None
-
     def get_datos_general_tab_name(self) -> str:
         """Determina dinámicamente el nombre real de la pestaña (ej. 'DATOS GENERAL' o 'DATOS GENERALES')."""
         if self._sheet_name_datos_general:
@@ -1308,15 +1300,6 @@ class SheetsService:
 
         self._fn_catalogs_by_type = cats
         return cats
-
-    def get_fotos_normalizadas_catalog(self) -> Dict[str, str]:
-        """Compatibilidad: retorna diccionario general de FOTOS NORMALIZADAS priorizando MUEBLES."""
-        cats = self.get_fotos_normalizadas_catalogs()
-        merged = {}
-        for t in ["SWATCH", "MADERA", "TELA", "MUEBLE"]:
-            merged.update(cats.get(t, {}))
-        self._fn_catalog = merged
-        return merged
 
     def buscar_link_drive_inteligente(self, nombre_foto: str, tipo: str = "MUEBLE") -> str:
         """Busca el enlace de Google Drive para un nombre de foto usando Cloud MCP / catálogo exacto y Drive API sin mezclar tipos."""
@@ -2073,16 +2056,6 @@ class SheetsService:
             print(f'Error getting/creating folder {folder_name}: {e}')
             return None
 
-    def upload_image_bytes_to_path(self, file_bytes: bytes, filename: str, root_id: str, relative_path: str):
-        self.ensure_connected()
-        if not self.drive_service: return None
-        parts = [p for p in relative_path.replace('\\', '/').split('/') if p]
-        current_parent = root_id
-        for part in parts:
-            current_parent = self.get_or_create_drive_folder(current_parent, part)
-            if not current_parent: return None
-        return self.upload_image_bytes_to_drive(file_bytes, filename, current_parent)
-
     def upload_file_bytes_to_drive(
         self,
         data: bytes,
@@ -2154,35 +2127,6 @@ class SheetsService:
             return None
         mime = self.guess_mime_type(filename, default="image/png")
         return self.upload_file_bytes_to_drive(file_bytes, filename, folder_id, mime_type=mime)
-
-    def get_recent_drive_images(self, limit: int = 250) -> List[Dict[str, str]]:
-        """Obtiene de inmediato las fotos más recientemente subidas o modificadas en Google Drive (sin llamadas recursivas lentas, ~1 seg)."""
-        self.ensure_connected()
-        if not self.drive_service:
-            return []
-        try:
-            res = self.drive_service.files().list(
-                q="mimeType contains 'image/' and trashed = false",
-                orderBy="modifiedTime desc",
-                pageSize=limit,
-                fields="files(id, name, webViewLink)",
-                supportsAllDrives=True,
-                includeItemsFromAllDrives=True
-            ).execute()
-            results = []
-            for f in res.get("files", []):
-                clean_name = os.path.splitext(f["name"])[0].strip()
-                results.append({
-                    "id": f["id"],
-                    "name": clean_name,
-                    "filename": f["name"],
-                    "link": f.get("webViewLink") or f"https://drive.google.com/file/d/{f['id']}/view",
-                    "subcarpeta": "Drive Nube"
-                })
-            return results
-        except Exception as e:
-            print(f"[SheetsService] Error obteniendo fotos recientes de Drive: {e}")
-            return []
 
     @staticmethod
     def _norm_drive_name(name: str) -> str:
@@ -2501,6 +2445,19 @@ class SheetsService:
                                 eff_mime = target_mime
 
                         if eff_mime == folder_mime:
+                            norm_folder_name = re.sub(
+                                r"\s+",
+                                " ",
+                                "".join(
+                                    ch for ch in unicodedata.normalize("NFKD", str(name or "").strip())
+                                    if not unicodedata.combining(ch)
+                                ),
+                            ).strip().upper()
+                            if (
+                                eff_id in COTIZACION_EXCLUDED_ARCHIVE_FOLDER_IDS
+                                or norm_folder_name in COTIZACION_EXCLUDED_ARCHIVE_FOLDER_NAMES
+                            ):
+                                continue
                             for r_key, _ in matched_owners:
                                 r_fid_owner = pending_roots.get(r_key)
                                 if r_fid_owner and eff_id not in subfolders_by_root.setdefault(r_fid_owner, [r_fid_owner]):
@@ -2973,25 +2930,6 @@ class SheetsService:
         except Exception as copy_err:
             print(f"[SheetsService] Error en fallback copy+delete de archivo {file_id}: {copy_err}")
             raise RuntimeError(f"Fallo al transferir archivo {file_id} a '{relative_path}': {copy_err}") from copy_err
-
-    def move_buzon_file_to_final(
-        self,
-        buzon_file_id: str,
-        filename: str,
-        subcarpeta_destino: str
-    ) -> str:
-        """
-        Helper de conveniencia: transfiere un archivo desde el Buzón hacia FOTOS FINAL.
-        Retorna el enlace web de Google Drive del archivo en su destino definitivo.
-        """
-        staging_folder_id = self.resolve_active_staging_folder_id()
-        result = self.move_drive_file(
-            file_id=buzon_file_id,
-            source_folder_id=staging_folder_id,
-            root_dest_id=FOTOS_FINAL_DRIVE_ID,
-            relative_path=subcarpeta_destino
-        )
-        return result.get("link", "")
 
     def delete_drive_file(self, file_id: str) -> bool:
         """
@@ -4825,36 +4763,6 @@ class SheetsService:
         }])
         return bool(isinstance(res, dict) and res.get("ok"))
 
-    def test_connection(self) -> Dict[str, Any]:
-        """Verifica el estado de conexión real con Google Sheets."""
-        self.ensure_connected()
-        if not self._can_use_sheets_service():
-            return {
-                "ok": False,
-                "message": "Servicio Google Sheets desconectado (catálogo alimentado por Cloud MCP).",
-                "client_email": self.client_email,
-                "spreadsheet_id": self.spreadsheet_id
-            }
-        try:
-            res = self.service.spreadsheets().get(spreadsheetId=self.spreadsheet_id).execute()
-            title = res.get("properties", {}).get("title", "Desconocido")
-            sheets = [s.get("properties", {}).get("title") for s in res.get("sheets", [])]
-            return {
-                "ok": True,
-                "message": f"Conexión exitosa a Google Sheets: '{title}'",
-                "title": title,
-                "sheets": sheets,
-                "client_email": self.client_email,
-                "spreadsheet_id": self.spreadsheet_id
-            }
-        except Exception as e:
-            return {
-                "ok": False,
-                "message": f"Error de acceso: {e}. Recuerda compartir la hoja con '{self.client_email}' como Editor.",
-                "client_email": self.client_email,
-                "spreadsheet_id": self.spreadsheet_id
-            }
-
     @staticmethod
     def extract_drive_id(url_or_id: str) -> str:
         """Extrae el fileId o folderId limpio desde un enlace de Google Drive o devuelve el ID directo."""
@@ -4873,145 +4781,5 @@ class SheetsService:
         if re.fullmatch(r"[a-zA-Z0-9_-]{18,}", val):
             return val
         return ""
-
-    def fetch_sku_assets_from_drive(self, sku_data: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-        """
-        Descarga automáticamente desde Google Drive (o muestras_madera local) los insumos
-        registrados para un SKU en DATOS GENERAL: mueble, tela y madera.
-        """
-        out: Dict[str, Dict[str, Any]] = {}
-        if not sku_data or not isinstance(sku_data, dict):
-            return out
-
-        app_dir = Path(__file__).resolve().parent.parent
-        maderas_dir = app_dir / "muestras_madera"
-
-        mapping = [
-            ("mueble", sku_data.get("foto_mueble_nom", ""), "MUEBLE"),
-            ("tela", sku_data.get("foto_tela_nom", ""), "TELA"),
-            ("madera", sku_data.get("foto_madera_nom", ""), "MADERA"),
-        ]
-        for key, raw_name, cat_type in mapping:
-            nom = str(raw_name or "").strip()
-            if not nom or nom.upper() in ("N/A", "NONE", "-", "0"):
-                continue
-
-            # Para madera, revisar primero catálogo local muestras_madera/ (0ms)
-            if key == "madera" and maderas_dir.exists():
-                stem_target = os.path.splitext(nom)[0].strip().upper()
-                local_hit = next(
-                    (
-                        f for f in maderas_dir.iterdir()
-                        if f.is_file() and f.stem.replace("_", " ").strip().upper() == stem_target
-                    ),
-                    None,
-                )
-                if local_hit:
-                    try:
-                        out[key] = {
-                            "name": local_hit.stem,
-                            "filename": local_hit.name,
-                            "bytes": local_hit.read_bytes(),
-                            "source": "local",
-                        }
-                        continue
-                    except Exception:
-                        pass
-
-            link = self.buscar_link_drive_inteligente(nom, tipo=cat_type)
-            fid = self.extract_drive_id(link)
-            if fid:
-                raw_bytes = self.get_drive_file_bytes(fid)
-                if raw_bytes:
-                    ext = os.path.splitext(nom)[1] or ".jpg"
-                    fname = nom if os.path.splitext(nom)[1] else f"{nom}{ext}"
-                    out[key] = {
-                        "name": os.path.splitext(nom)[0].strip(),
-                        "filename": fname,
-                        "bytes": raw_bytes,
-                        "drive_id": fid,
-                        "link": link,
-                        "source": "drive",
-                    }
-        return out
-
-    def publish_photo_and_get_urls(
-        self,
-        file_bytes: bytes,
-        filename: str,
-        dest: str = "buzon",
-        subfolder: str = "",
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, str]:
-        """
-        Sube una fotografía generada (ej. 2054×2054 PNG/JPG) a Google Drive (Buzón o Fotos Final),
-        habilita lectura por enlace ('anyone' -> 'reader') y retorna todas las URLs listas para
-        Odoo, Google Sheets y Canva.
-        """
-        if not file_bytes:
-            raise ValueError("No hay bytes de imagen para subir.")
-        self.ensure_connected()
-        if not self.drive_service:
-            raise RuntimeError("Google Drive no está conectado.")
-
-        dest_norm = (dest or "render").strip().lower()
-        if dest_norm == "render":
-            target_parent = self.render_drive_id
-        elif dest_norm == "subir":
-            target_parent = self.subir_drive_id
-        elif dest_norm == "final":
-            target_parent = self.fotos_final_drive_id
-        elif dest_norm == "info_mia":
-            target_parent = self.info_mia_drive_id
-        else:
-            target_parent = self.resolve_active_staging_folder_id()
-
-        if subfolder and subfolder.strip() and dest_norm in ("final", "render"):
-            for part in [p for p in subfolder.replace("\\", "/").split("/") if p]:
-                folder_id = self.get_or_create_drive_folder(target_parent, part)
-                if folder_id:
-                    target_parent = folder_id
-
-        mime = self.guess_mime_type(filename, default="image/png")
-        media_cls = MediaIoBaseUpload
-        if media_cls is None:
-            try:
-                from googleapiclient.http import MediaIoBaseUpload as _mcls
-                media_cls = _mcls
-            except Exception:
-                media_cls = None
-        media = media_cls(io.BytesIO(file_bytes), mimetype=mime, resumable=True) if media_cls is not None else io.BytesIO(file_bytes)
-        body: Dict[str, Any] = {
-            "name": filename,
-            "parents": [target_parent],
-        }
-        if metadata:
-            body["description"] = json.dumps(metadata, ensure_ascii=False)
-
-        with self._drive_api_lock:
-            uploaded = self.drive_service.files().create(
-                body=body,
-                media_body=media,
-                fields="id, name, webViewLink",
-                supportsAllDrives=True,
-            ).execute()
-
-        file_id = uploaded.get("id", "")
-        if not file_id:
-            raise RuntimeError("Google Drive no devolvió un ID de archivo.")
-
-        self._invalidate_drive_catalog_caches()
-        is_public, perm_msg = self.ensure_public_read_permission(file_id)
-
-        return {
-            "file_id": file_id,
-            "filename": filename,
-            "is_public": is_public,
-            "permission_status": perm_msg,
-            "folder_url": f"https://drive.google.com/drive/folders/{target_parent}",
-            "drive_view_url": f"https://drive.google.com/file/d/{file_id}/view?usp=sharing",
-            "direct_cdn_url": f"https://lh3.googleusercontent.com/d/{file_id}=s2048",
-            "download_url": f"https://drive.google.com/uc?export=download&id={file_id}",
-        }
 
 sheets_service = SheetsService()

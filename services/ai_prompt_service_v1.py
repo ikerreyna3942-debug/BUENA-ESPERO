@@ -4,8 +4,6 @@ import io
 
 import json
 
-from pathlib import Path
-
 from typing import Optional, Dict, Any
 
 from PIL import Image, ImageOps
@@ -218,44 +216,6 @@ Respond strictly in valid JSON:
 
 
 
-
-    def _build_unified_context_block(
-        self,
-        furniture_name: str,
-        tipo_mueble: str = "",
-        medidas: str = "",
-        foto_refs: Optional[Dict[str, str]] = None,
-        notas_usuario: str = ""
-    ) -> str:
-        parts = []
-        target_label = tipo_mueble.strip() if tipo_mueble and tipo_mueble.strip() else "Furniture Piece"
-        if furniture_name and furniture_name.strip() and furniture_name.strip() != target_label:
-            parts.append(f"TARGET ITEM: {target_label} ('{furniture_name.strip()}')")
-        else:
-            parts.append(f"TARGET ITEM: {target_label}")
-
-        if medidas and medidas.strip():
-            parts.append(f"EXACT 1:1 REAL-WORLD SCALE & DIMENSIONS: {medidas.strip()}. Maintain strict physical scale, leg-to-body ratios, cushion thickness, and true structural geometry without any stretching or deformation.")
-
-        if foto_refs and isinstance(foto_refs, dict):
-            ref_lines = []
-            if foto_refs.get("mueble"):
-                ref_lines.append(f"  • Primary Furniture Asset: \"{foto_refs['mueble']}\" (Silhouette & structural reference)")
-            if foto_refs.get("tela"):
-                ref_lines.append(f"  • Fabric / Upholstery Asset: \"{foto_refs['tela']}\" (Color fidelity & textile weave)")
-            if foto_refs.get("madera"):
-                ref_lines.append(f"  • Wood / Finish Asset: \"{foto_refs['madera']}\" (Woodgrain pattern & surface sheen)")
-            if foto_refs.get("swatch"):
-                ref_lines.append(f"  • Swatch / Detail Asset: \"{foto_refs['swatch']}\"")
-            if foto_refs.get("vistas"):
-                ref_lines.append(f"  • Perspective View Asset: \"{foto_refs['vistas']}\"")
-            if ref_lines:
-                parts.append("IMAGE ASSET FILENAME ANCHORS (Strict Visual Reference):\n" + "\n".join(ref_lines))
-
-        if notas_usuario and notas_usuario.strip():
-            parts.append(f"USER SPECIAL DIRECTIVES & CUSTOM STYLING:\n{notas_usuario.strip()}")
-
-        return "\n".join(parts)
 
     def generate_enhance_prompt(self, furniture_name: str, analysis: Dict[str, Any], fondo_blanco_sin_sombras: bool = True, notas_usuario: str = "", tipo_mueble_usuario: str = "", medidas_usuario: str = "", foto_refs: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         item_type = analysis.get("item_type", "furniture")

@@ -40,7 +40,6 @@ from modules.ui_helpers import (
     build_resilient_photo_img_html,
     fetch_alta_fotos_images,
     inject_drag_only_uploader_guard,
-    integrate_user_comment_into_prompt,
     load_drive_file_cached,
     make_thumbnail_bytes,
     prepare_exact_copy_image_bytes,
@@ -1944,12 +1943,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             sku_code = (sku.get("sku") or "").strip().upper()
             tipo = sku["tipo_mueble"]
             medidas_final = sku["medidas"]
-            if sku_code and not medidas_final:
-                _v9_sku_fetched = sheets_service.get_furniture_by_sku(sku_code, force_refresh=False)
-                if _v9_sku_fetched:
-                    medidas_final = (_v9_sku_fetched.get("medidas") or "").strip()
-                    if not tipo:
-                        tipo = (_v9_sku_fetched.get("tipo_mueble") or _v9_sku_fetched.get("nombre") or "").strip()
+            _v9_sku_loaded = sku.get("data_loaded")
+            if isinstance(_v9_sku_loaded, dict):
+                if not medidas_final:
+                    medidas_final = (_v9_sku_loaded.get("medidas") or "").strip()
+                if not tipo:
+                    tipo = (_v9_sku_loaded.get("tipo_mueble") or _v9_sku_loaded.get("nombre") or "").strip()
 
     # =====================================================================
     # ÁREA PRINCIPAL: INSUMOS (RENDER · SUBIR · COTIZACIÓN · SM) | PROMPTS V9
@@ -2240,6 +2239,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     st.session_state["v7_last_photo_stem"] = name
                     if sku_code:
                         st.session_state["v9_last_sku"] = sku_code
+                    st.session_state.pop("v9_turntable", None)
                     st.session_state["v9_result"] = res
                     status_slot.empty()
                     st.toast(f"✅ Prompt V9 3/4 Derecha listo: {name}")
@@ -2487,6 +2487,21 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             mueble_slug = res.get("mueble_name", "mueble")
             safe_dl_slug = _sanitize_zip_component_v9(mueble_slug, "mueble")
 
+            items = res.get("items", [])
+            for _it in items:
+                apply_integrated_prompt_fields(
+                    _it,
+                    ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"),
+                    user_comment=notas_clean,
+                    reference_names=ref_names,
+                )
+            apply_integrated_prompt_fields(
+                res,
+                ("master_ais", "master_dal"),
+                user_comment=notas_clean,
+                reference_names=ref_names,
+            )
+
             h_name, h_2054, h_zip, h_alta = st.columns([1.35, 0.85, 0.72, 0.78], gap="small", vertical_alignment="center")
             with h_name:
                 st.markdown(f"**{mueble_slug}**")
@@ -2534,8 +2549,10 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                                 key=f"v9_ext_jpg_{ck}_{gen_id}",
                             )
             with h_zip:
-                if "_zip_bytes_cache" not in res:
+                _zip_sig = (notas_clean, tuple(ref_names))
+                if "_zip_bytes_cache" not in res or res.get("_zip_cache_sig") != _zip_sig:
                     res["_zip_bytes_cache"] = _build_zip_v9(res, include_images=True)
+                    res["_zip_cache_sig"] = _zip_sig
                 st.download_button(
                     "📦 ZIP",
                     data=res["_zip_bytes_cache"],
@@ -2567,15 +2584,6 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 copy_photos_v9.append((_vn, _vb))
             for _rn, _rb in zip(ref_names, ref_bytes):
                 copy_photos_v9.append((f"Ejemplo_{_rn}", _rb))
-
-            items = res.get("items", [])
-            for _it in items:
-                apply_integrated_prompt_fields(
-                    _it,
-                    ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"),
-                    user_comment=notas_clean,
-                    reference_names=ref_names,
-                )
 
             if len(items) > 1:
                 tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])

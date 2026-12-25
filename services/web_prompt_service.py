@@ -27,16 +27,11 @@ Estándar técnico verificado directamente en `creatamuebles.com` (ej. Portofino
 from __future__ import annotations
 
 import gc
-import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from services.video_prompt_service import (
     _CANONICAL_ROLE_PRIORITY,
-    _VISION_MAX_DIM,
-    _extract_json_dict,
-    _local_fallback_analysis,
-    _prepare_vision_jpeg,
     video_prompt_service,
 )
 

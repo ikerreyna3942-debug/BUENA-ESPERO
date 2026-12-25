@@ -1307,6 +1307,90 @@ class TestUIRulesSilentEnvAndRouting(unittest.TestCase):
         self.assertLessEqual(main_src.count('st.session_state["unified_active_app"] ='), 2)
         self.assertNotIn('startswith("AIza")', main_src)
 
+    def test_alta_odoo_aborts_before_drive_upload_when_sheets_unavailable(self) -> None:
+        class _FakeUploaded:
+            name = "SOFA_NEW.png"
+
+            def getvalue(self) -> bytes:
+                return _make_sample_png()
+
+        orig_button = st.button
+        orig_file_uploader = st.file_uploader
+        orig_error = st.error
+        errors: list[str] = []
+        clicked_key = [None]
+
+        def _fake_button(*args, key=None, **kw):
+            return key is not None and key == clicked_key[0]
+
+        def _fake_uploader(*args, key=None, **kw):
+            if key and "odoo_cat_up_mueble_" in key:
+                return _FakeUploaded()
+            return None
+
+        try:
+            st.button = _fake_button
+            st.file_uploader = _fake_uploader
+            st.error = lambda msg, *a, **kw: errors.append(str(msg))
+            with mock.patch.object(oc_mod.sheets_service, "get_pending_products", return_value=[]), mock.patch.object(
+                oc_mod.sheets_service, "resolve_active_staging_folder_id", return_value=RENDER_DRIVE_ID
+            ), mock.patch.object(
+                oc_mod.sheets_service, "ensure_connected", return_value=False
+            ), mock.patch.object(
+                oc_mod.sheets_service, "_can_use_sheets_service", return_value=False
+            ), mock.patch.object(
+                oc_mod.sheets_service, "copy_or_upload_photo_to_final"
+            ) as mock_drive_upload:
+                st.session_state.clear()
+                st.session_state["odoo_cat_mode"] = MODE_CREATE
+                render_odoo_catalog()
+                rev = st.session_state["odoo_cat_form_rev"]
+                fk = f"0_{rev}"
+                st.session_state[f"odoo_cat_sku_{fk}"] = "SKU-NEW-001"
+                clicked_key[0] = f"odoo_cat_save_{fk}"
+                render_odoo_catalog()
+
+                mock_drive_upload.assert_not_called()
+                self.assertTrue(any("Google Sheets no está conectado" in m for m in errors))
+        finally:
+            st.button = orig_button
+            st.file_uploader = orig_file_uploader
+            st.error = orig_error
+
+    def test_drive_bfs_excludes_cotizacion_archived_folders(self) -> None:
+        listed_parents: list[str] = []
+
+        class _BfsFiles:
+            def list(self, q=None, **kw):
+                q_str = str(q or "")
+                listed_parents.append(q_str)
+                if "'root_cot'" in q_str:
+                    return _FakeExec({
+                        "files": [
+                            {"id": "1c2ImFcJqml1PoR2KHkQw6Wb7okpkgr_m", "name": "Archivadas ID", "mimeType": "application/vnd.google-apps.folder", "parents": ["root_cot"]},
+                            {"id": "fld_arch_1", "name": "1.1 ARCHIVADAS", "mimeType": "application/vnd.google-apps.folder", "parents": ["root_cot"]},
+                            {"id": "fld_arch_2", "name": "FOTOS ARCHIVADAS", "mimeType": "application/vnd.google-apps.folder", "parents": ["root_cot"]},
+                            {"id": "fld_active", "name": "SALAS ACTIVAS", "mimeType": "application/vnd.google-apps.folder", "parents": ["root_cot"]},
+                            {"id": "img_root", "name": "MESA_ROOT.jpg", "mimeType": "image/jpeg", "parents": ["root_cot"]},
+                        ]
+                    })
+                if "'fld_active'" in q_str:
+                    return _FakeExec({
+                        "files": [
+                            {"id": "img_active", "name": "SOFA_ACTIVO.jpg", "mimeType": "image/jpeg", "parents": ["fld_active"]},
+                        ]
+                    })
+                return _FakeExec({"files": []})
+
+        svc = _new_test_sheets_service(mock_drive=_MockDriveService(_BfsFiles()))
+        out = svc.get_multiple_drive_folders_files({"COTIZACION": "root_cot"}, recursive=True, max_depth=3, ttl=0)
+        names = [it["name"] for it in out["COTIZACION"]]
+        self.assertEqual(names, ["MESA_ROOT", "SOFA_ACTIVO"])
+        joined_q = "\n".join(listed_parents)
+        self.assertNotIn("1c2ImFcJqml1PoR2KHkQw6Wb7okpkgr_m", joined_q)
+        self.assertNotIn("fld_arch_1", joined_q)
+        self.assertNotIn("fld_arch_2", joined_q)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

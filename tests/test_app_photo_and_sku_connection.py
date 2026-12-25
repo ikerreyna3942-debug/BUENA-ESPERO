@@ -217,8 +217,9 @@ class TestSkuConnectionAndAppPhotoPreset(unittest.TestCase):
         self.assertEqual(once, twice)
         self.assertIn("#FFFFFF", once)
         self.assertIn("10–12%", once)
-        self.assertIn("2048x2048", once)
-        self.assertIn("contact shadow", once.lower())
+        self.assertIn("2054x2054", once)
+        self.assertIn("0% shadows", once.lower())
+        self.assertIn("zero contact shadow", once.lower())
 
         # V9 build_prompts + build_34_derecha_2054_prompts
         v9 = AIPromptServiceV9()

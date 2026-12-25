@@ -852,6 +852,17 @@ def render_odoo_catalog() -> None:
             st.error("⚠️ Ingresa un SKU válido antes de crear el producto.")
             return
 
+        has_drive_photo_ops = any(
+            (not sdata["clear"]) and (sdata["up_photo"] is not None or sdata["drive_item"] is not None)
+            for sdata in slot_inputs.values()
+        )
+        if has_drive_photo_ops:
+            sheets_service.ensure_connected()
+            can_use_sheets = getattr(sheets_service, "_can_use_sheets_service", None)
+            if callable(can_use_sheets) and not can_use_sheets():
+                st.error("⚠️ No se pudo guardar en DATOS GENERAL: Google Sheets no está conectado.")
+                return
+
         fotos_payload: Dict[str, Any] = {}
         clear_flags: Dict[str, bool] = {}
         to_register: List[Dict[str, Any]] = []

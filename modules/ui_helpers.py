@@ -1228,7 +1228,11 @@ def stage_photo_for_prompts(
     st.session_state["_pending_prompt_photo"] = payload
     if norm_kind == "mueble":
         st.session_state["v7_last_photo_stem"] = clean_stem
-        st.session_state["v8_last_photo_stem"] = clean_stem
+        st.session_state["v9_last_photo_stem"] = clean_stem
+    st.session_state["pagina_mode_active"] = False
+    st.session_state["web_mode_active"] = False
+    st.session_state["video360_active"] = False
+    st.session_state["sidebar_version"] = "🍌 V9 · NB3"
     st.session_state["_pending_active_app"] = "🤖 Prompts + IA"
 
 
