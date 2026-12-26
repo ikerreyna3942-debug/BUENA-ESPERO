@@ -23,7 +23,8 @@ _META_LABEL_LINE_RE = re.compile(
     r"MANDATORY USER (?:NOTES|DIRECTIVES)(?:\s*\([^)]*\))?|"
     r"USER SPECIAL DIRECTIVES|"
     r"NOTA(?:S)? DEL USUARIO|"
-    r"COMENTARIO(?:S)? DEL USUARIO"
+    r"COMENTARIO(?:S)? DEL USUARIO|"
+    r"NOTES"
     r")\s*:\s*.*$"
 )
 
@@ -254,9 +255,12 @@ def _try_gemini_rewrite(prompt_text: str, user_comment: str) -> Optional[str]:
             return None
         # Limpiar posibles bloques markdown ```
         text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text).strip()
-        # Verificar que no haya colado etiquetas meta de nota del usuario
+        # Verificar que no haya colado etiquetas meta de nota del usuario ni borrado bloques críticos V9
         if re.search(r"(?i)\b(?:nota del usuario|directiva activa del usuario|user note|mandatory user notes)\s*:", text):
             return None
+        for required_marker in ("[GEMINI NANO BANANA 3", "IMAGES:", "CREATA APP CATALOG PHOTO STANDARD"):
+            if required_marker in prompt_text and required_marker not in text:
+                return None
         return text
     except Exception:
         return None

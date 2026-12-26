@@ -929,18 +929,28 @@ def render_v9_photos_strip_76(
                             reject(new Error("clipboard_image_unavailable"));
                             return;
                         }}
+                        if (targetWin !== window && typeof targetWin.focus === "function") {{
+                            try {{ targetWin.focus(); }} catch (eFoc) {{}}
+                        }}
                         if (syncBlob) {{
                             var syncItem = new targetWin.ClipboardItem({{ "image/png": syncBlob }});
                             targetWin.navigator.clipboard.write([syncItem]).then(function() {{ resolve(true); }}, reject);
                             return;
                         }}
-                        var promiseItem = new targetWin.ClipboardItem({{ "image/png": blobPromise }});
-                        targetWin.navigator.clipboard.write([promiseItem]).then(function() {{ resolve(true); }}, function() {{
+                        try {{
+                            var promiseItem = new targetWin.ClipboardItem({{ "image/png": blobPromise }});
+                            targetWin.navigator.clipboard.write([promiseItem]).then(function() {{ resolve(true); }}, function() {{
+                                blobPromise.then(function(resolvedBlob) {{
+                                    var fbItem = new targetWin.ClipboardItem({{ "image/png": resolvedBlob }});
+                                    return targetWin.navigator.clipboard.write([fbItem]);
+                                }}).then(function() {{ resolve(true); }}, reject);
+                            }});
+                        }} catch (eItem) {{
                             blobPromise.then(function(resolvedBlob) {{
-                                var fbItem = new targetWin.ClipboardItem({{ "image/png": resolvedBlob }});
-                                return targetWin.navigator.clipboard.write([fbItem]);
+                                var fbItem2 = new targetWin.ClipboardItem({{ "image/png": resolvedBlob }});
+                                return targetWin.navigator.clipboard.write([fbItem2]);
                             }}).then(function() {{ resolve(true); }}, reject);
-                        }});
+                        }}
                     }} catch (err) {{
                         reject(err);
                     }}
@@ -1121,6 +1131,14 @@ def _pick_catalog_photo_v9(ck: int, kind: str, item: Dict[str, str]) -> None:
         st.session_state[f"v9_ign_up_{kind}_{ck}"] = cur_sig
 
 
+def _on_main_sb_change_v9(ck: int, kind: str, sb_key: str, first_opt: str) -> None:
+    """Al elegir un elemento del menú principal, deja de priorizar una foto subida anteriormente."""
+    if st.session_state.get(sb_key) != first_opt:
+        cur_sig = st.session_state.get(f"v9_cur_up_sig_{kind}_{ck}")
+        if cur_sig:
+            st.session_state[f"v9_ign_up_{kind}_{ck}"] = cur_sig
+
+
 def _resolve_mueble_selector_v9(
     ck: int,
     folder_key: str = "ALL",
@@ -1191,6 +1209,8 @@ def _resolve_mueble_selector_v9(
             "Mueble",
             options,
             key=sb_key,
+            on_change=_on_main_sb_change_v9,
+            args=(ck, "mueble", sb_key, first_opt),
             label_visibility="collapsed",
         )
     with c_up:
@@ -1279,6 +1299,8 @@ def _resolve_material_selector_v9(
             lbl,
             options,
             key=sb_key,
+            on_change=_on_main_sb_change_v9,
+            args=(ck, kind, sb_key, first_opt),
             label_visibility="collapsed",
         )
     with c_up:
@@ -1821,6 +1843,10 @@ section[data-testid="stFileUploaderDropzone"] {
     min-height: 30px !important;
     overflow: hidden !important;
 }
+div[data-testid="stPopoverBody"] section[data-testid="stFileUploaderDropzone"] {
+    padding: 6px 8px !important;
+    min-height: 44px !important;
+}
 section[data-testid="stFileUploaderDropzone"] svg,
 section[data-testid="stFileUploaderDropzone"] small,
 section[data-testid="stFileUploaderDropzone"] span[data-testid="stMarkdownContainer"],
@@ -1924,16 +1950,18 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         st.session_state["v9_keep_room"] = ROOM_PRESETS[0]
                     lugar_casa = st.selectbox("Espacio", ROOM_PRESETS, key="v9_keep_room", label_visibility="collapsed")
                 elif mode == "extraer":
+                    if "v9_keep_extraer_34" not in st.session_state:
+                        st.session_state["v9_keep_extraer_34"] = False
                     extraer_rotate_34 = st.checkbox(
                         "↘️ Girar a 3/4 derecha",
-                        value=bool(st.session_state.get("v9_keep_extraer_34", False)),
                         key="v9_keep_extraer_34",
                     )
 
         with h_app:
+            if "v9_keep_app_photo" not in st.session_state:
+                st.session_state["v9_keep_app_photo"] = False
             app_photo_enabled = st.checkbox(
                 APP_PHOTO_BUTTON_LABEL,
-                value=bool(st.session_state.get("v9_keep_app_photo", False)),
                 key="v9_keep_app_photo",
                 help=APP_PHOTO_HELP_ES,
             )
@@ -1995,6 +2023,13 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                 )
                 vb, vn = _read_files(up_views)
                 batch_views_files = list(zip(vn, vb))
+                if not batch_views_files:
+                    picked_m = st.session_state.get(f"v9_picked_mueble_{ck}")
+                    if isinstance(picked_m, dict):
+                        pm_b = _load_catalog_item_bytes(picked_m)
+                        if pm_b:
+                            pm_fn = picked_m.get("filename") or f"{picked_m.get('name') or 'vista_1'}.jpg"
+                            batch_views_files = [(pm_fn, pm_b)]
                 fabric_bytes, fabric_name, fabric_source = _resolve_material_selector_v9("fabric", ck, all_telas_cat)
             elif mode == "clonar_color":
                 u1, u2 = st.columns(2, gap="small")
@@ -2004,28 +2039,34 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         type=IMG_TYPES,
                         accept_multiple_files=False,
                         key=f"v9_clone_ref_{ck}",
-                        label_visibility="collapsed",
                     )
                     m_bytes, m_names = _read_files(up_ref_color)
                     m_source = "Upload" if m_bytes else ""
+                    if not m_bytes:
+                        picked_m = st.session_state.get(f"v9_picked_mueble_{ck}")
+                        if isinstance(picked_m, dict):
+                            pm_b = _load_catalog_item_bytes(picked_m)
+                            if pm_b:
+                                pm_fn = picked_m.get("filename") or f"{picked_m.get('name') or 'color_base'}.jpg"
+                                m_bytes, m_names = [pm_b], [pm_fn]
+                                m_source = picked_m.get("source") or "Drive"
                 with u2:
                     up_views = st.file_uploader(
                         "Objetivo",
                         type=IMG_TYPES,
                         accept_multiple_files=True,
                         key=f"v9_clone_targets_{ck}",
-                        label_visibility="collapsed",
                     )
                     vb, vn = _read_files(up_views)
                     batch_views_files = list(zip(vn, vb))
             else:
                 m_bytes, m_names, m_source = _resolve_mueble_selector_v9(ck, folder_key, all_muebles_cat)
                 _needs_fabric = (
-                    mode in ("catalogo", "vista_suelta")
+                    mode in ("catalogo", "vista_suelta", "entorno", "hd", GIRO_MODE_ID)
                     or (mode == "material" and material_mode in ("fabric_only", "dual"))
                 )
                 _needs_wood = (
-                    mode in ("catalogo", "vista_suelta")
+                    mode in ("catalogo", "vista_suelta", "entorno", "hd", GIRO_MODE_ID)
                     or (mode == "material" and material_mode in ("wood_only", "dual"))
                 )
                 if _needs_fabric:
@@ -2145,8 +2186,12 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
 
         # ------------------------------------------------------------------ BOTÓN 2: 3/4 DERECHA · CONTEMPLANDO PROMPT PRINCIPAL · 2054x2054
         if btn_34_der:
-            target_furn_bytes = m_bytes or ([batch_views_files[0][1]] if batch_views_files else [])
-            target_furn_names = m_names or ([batch_views_files[0][0]] if batch_views_files else [])
+            if mode == "clonar_color" and batch_views_files:
+                target_furn_bytes = [batch_views_files[0][1]]
+                target_furn_names = [batch_views_files[0][0]]
+            else:
+                target_furn_bytes = m_bytes or ([batch_views_files[0][1]] if batch_views_files else [])
+                target_furn_names = m_names or ([batch_views_files[0][0]] if batch_views_files else [])
             if not target_furn_bytes:
                 status_slot.error("⚠️ Elige o sube la foto del mueble.")
             else:
@@ -2200,7 +2245,15 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         custom_notes=notas_clean,
                     )
                     prev_main = st.session_state.get("v9_last_main_prompt") or {}
-                    prev_main_txt = str(prev_main.get("prompt") or "") if isinstance(prev_main, dict) else ""
+                    prev_main_txt = (
+                        str(prev_main.get("prompt") or "")
+                        if (
+                            isinstance(prev_main, dict)
+                            and prev_main.get("furniture_name") == name
+                            and prev_main.get("mode") == mode
+                        )
+                        else ""
+                    )
                     res = ai_prompt_service_v9.build_34_derecha_2054_prompts(
                         furniture_name=name,
                         furniture_analysis=f_ana,
@@ -2228,6 +2281,9 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         for p in pack_34
                         if p.get("bytes")
                     ]
+                    for rn, rb in zip(ref_names, ref_bytes):
+                        if rb:
+                            ref_imgs.append((f"Ejemplo_{resolve_copied_photo_filename(rn, 'ref.png')}", rb))
 
                     gen_key = f"v9_gen_id_{ck}"
                     gen_id = int(st.session_state.get(gen_key, 0)) + 1
@@ -2252,45 +2308,95 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             giro_names = m_names or ([batch_views_files[0][0]] if batch_views_files else [])
             if not giro_src:
                 status_slot.error("⚠️ Elige o sube la foto del mueble.")
-            elif not ai_prompt_service_v9.get_api_key():
-                status_slot.error("⚠️ Falta GEMINI_API_KEY en el servidor (variable de entorno o secrets).")
             else:
+                copied_giro_files = [
+                    resolve_copied_photo_filename(fn, f"mueble_{i + 1}.png")
+                    for i, fn in enumerate(giro_names)
+                ]
+                copied_wood_g = resolve_copied_photo_filename(wood_name, "madera.png") if wood_bytes else ""
+                copied_fab_g = resolve_copied_photo_filename(fabric_name, "tela.png") if fabric_bytes else ""
                 giro_name = _extract_exact_photo_stem(
-                    resolve_copied_photo_filename(giro_names[0], "mueble.png") if giro_names else "",
+                    copied_giro_files[0] if copied_giro_files else "",
                     fallback=sku_code or "Mueble",
                 )
-                bar = status_slot.progress(0.0, text=f"🔄 Generando giro 360° ({DEFAULT_FRAMES} cuadros) con Nano Banana 3...")
+                from services.app_photo_preset import APP_PHOTO_DIRECTIVE_EN
 
-                def _giro_progress(done_n: int, total_n: int) -> None:
-                    bar.progress(done_n / total_n, text=f"🔄 Cuadro {done_n}/{total_n}...")
+                giro_notes = "\n".join(
+                    p for p in [
+                        f"Medidas exactas: {medidas_final}" if medidas_final else "",
+                        notas_clean,
+                        APP_PHOTO_DIRECTIVE_EN if app_photo_enabled else "",
+                    ] if p
+                )
+                giro_res: Optional[Dict[str, Any]] = None
+                giro_err: Optional[str] = None
+                if ai_prompt_service_v9.get_api_key():
+                    bar = status_slot.progress(0.0, text=f"🔄 Generando giro 360° ({DEFAULT_FRAMES} cuadros) con Nano Banana 3...")
 
-                try:
-                    giro_notes = "\n".join(
-                        p for p in [
-                            f"Medidas exactas: {medidas_final}" if medidas_final else "",
-                            notas_clean,
-                        ] if p
-                    )
-                    giro_res, giro_err = generate_turntable(
-                        ai_prompt_service_v9,
-                        giro_src[0],
-                        giro_name,
-                        fabric_bytes=fabric_bytes,
-                        wood_bytes=wood_bytes,
-                        furniture_type=tipo or "",
-                        notes=giro_notes,
-                        frames=DEFAULT_FRAMES,
-                        progress=_giro_progress,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    giro_res, giro_err = None, str(exc)
+                    def _giro_progress(done_n: int, total_n: int) -> None:
+                        bar.progress(done_n / total_n, text=f"🔄 Cuadro {done_n}/{total_n}...")
+
+                    try:
+                        giro_res, giro_err = generate_turntable(
+                            ai_prompt_service_v9,
+                            giro_src[0],
+                            giro_name,
+                            fabric_bytes=fabric_bytes,
+                            wood_bytes=wood_bytes,
+                            furniture_type=tipo or "",
+                            notes=giro_notes,
+                            frames=DEFAULT_FRAMES,
+                            progress=_giro_progress,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        giro_res, giro_err = None, str(exc)
+                else:
+                    giro_err = "Sin GEMINI_API_KEY activa para render en vivo"
+
                 if giro_res:
                     st.session_state["v9_turntable"] = giro_res
                     st.session_state.pop("v9_result", None)
                     status_slot.empty()
                     st.toast(f"✅ Giro 360° listo: {giro_name}")
                 else:
-                    status_slot.error(f"❌ {giro_err}")
+                    # Respaldo automático: entregar el paquete de prompts Giro 360° listo para copiar en AI Studio/Gemini
+                    res_g = ai_prompt_service_v9.build_turntable_prompt_pack(
+                        furniture_name=giro_name,
+                        furniture_filenames=copied_giro_files,
+                        furniture_bytes_list=giro_src,
+                        fabric_label=fabric_name,
+                        fabric_filename=copied_fab_g,
+                        fabric_bytes=fabric_bytes,
+                        wood_label=wood_name,
+                        wood_filename=copied_wood_g,
+                        wood_bytes=wood_bytes,
+                        tipo_mueble=tipo or "",
+                        medidas_texto=medidas_final,
+                        notas_usuario=notas_clean,
+                        frames=DEFAULT_FRAMES,
+                        app_photo_mode=bool(app_photo_enabled),
+                    )
+                    ref_imgs_g = [
+                        (copied_giro_files[0] if copied_giro_files else "mueble.png", giro_src[0]),
+                    ]
+                    if fabric_bytes:
+                        ref_imgs_g.append((copied_fab_g or "tela.png", fabric_bytes))
+                    if wood_bytes:
+                        ref_imgs_g.append((copied_wood_g or "madera.png", wood_bytes))
+                    for rn, rb in zip(ref_names, ref_bytes):
+                        if rb:
+                            ref_imgs_g.append((f"Ejemplo_{resolve_copied_photo_filename(rn, 'ref.png')}", rb))
+                    gen_key = f"v9_gen_id_{ck}"
+                    gen_id = int(st.session_state.get(gen_key, 0)) + 1
+                    st.session_state[gen_key] = gen_id
+                    res_g["gen_id"] = gen_id
+                    res_g["mueble_name"] = giro_name
+                    res_g["ref_images"] = ref_imgs_g
+                    st.session_state["v9_last_photo_stem"] = giro_name
+                    st.session_state["v7_last_photo_stem"] = giro_name
+                    st.session_state.pop("v9_turntable", None)
+                    st.session_state["v9_result"] = res_g
+                    status_slot.warning(f"⚠️ Render en vivo no disponible ({giro_err}); prompt Giro 360° generado listo para copiar.")
         elif go:
             err = None
             eff_m_bytes = m_bytes
@@ -2447,6 +2553,9 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         for p in pack_mode
                         if p.get("bytes")
                     ]
+                    for rn, rb in zip(ref_names, ref_bytes):
+                        if rb:
+                            ref_imgs.append((f"Ejemplo_{resolve_copied_photo_filename(rn, 'ref.png')}", rb))
 
                     gen_key = f"v9_gen_id_{ck}"
                     gen_id = int(st.session_state.get(gen_key, 0)) + 1
@@ -2464,6 +2573,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         "furniture_name": name,
                         "prompt": first_main_p,
                     }
+                    st.session_state.pop("v9_turntable", None)
                     st.session_state["v9_result"] = res
                     status_slot.empty()
                     st.toast(f"✅ Prompts V9 listos ({mode_label}): {name}")
@@ -2494,12 +2604,14 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     ("google_ai_studio", "chatgpt_dalle3", "midjourney_v6"),
                     user_comment=notas_clean,
                     reference_names=ref_names,
+                    allow_ai=False,
                 )
             apply_integrated_prompt_fields(
                 res,
                 ("master_ais", "master_dal"),
                 user_comment=notas_clean,
                 reference_names=ref_names,
+                allow_ai=False,
             )
 
             h_name, h_2054, h_zip, h_alta = st.columns([1.35, 0.85, 0.72, 0.78], gap="small", vertical_alignment="center")

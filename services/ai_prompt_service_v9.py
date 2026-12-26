@@ -594,6 +594,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
         out_fname: str = "",
         camera_line: str = "",
     ) -> str:
+        _ = out_fname
         lines: List[str] = [
             self._pack_image_map_line(pack),
             f"TASK: {task_line}",
@@ -615,8 +616,6 @@ class AIPromptServiceV9(AIPromptServiceV8):
             lines.append(f"NOTES: {notas_usuario.strip()}")
         if avoid_line:
             lines.append(f"AVOID: {avoid_line}")
-        if out_fname:
-            lines.append(f"OUTPUT FILE NAME: {out_fname} (do NOT render filename text inside the image).")
         return "\n".join(lines)
 
     def _build_nb3_item_dict(
@@ -700,12 +699,18 @@ class AIPromptServiceV9(AIPromptServiceV8):
             room = (lugar_casa or "").strip() or "modern luxury living space"
             body = self._compose_nb3_prompt(
                 pack=pack,
-                task_line=f"Place the exact {furn_item} from Image 1 in a wide architectural photo of a {room}, using contrasting room tones so the furniture stands out cleanly.",
-                lock_line="Keep exact geometry, proportions, legs, seams, and true real-world 1:1 scale of Image 1.",
+                task_line=(
+                    f"Place the exact, unmodified {furn_item} from Image 1 as the central focal point in a wide architectural photo of a {room}, "
+                    "using contrasting room tones and varied, non-generic decor/layout."
+                ),
+                lock_line="Keep exact geometry, proportions, legs, seams, and true real-world 1:1 scale of Image 1 with zero redesign.",
                 camera_line=CAMERA_LEVEL_LINE,
                 fabric_line=fab_line,
                 wood_line=wood_line,
-                bg_line="LIGHTING & LENS: Natural editorial interior lighting, furniture razor-sharp in focus, subtle background depth-of-field, no text or watermarks.",
+                bg_line=(
+                    "LIGHTING & LENS: Natural editorial interior daylight, foreground furniture macro-sharp and crisply defined, "
+                    "background room softly out of focus (~60% smooth bokeh depth-of-field), strictly ZERO text, logos, or watermarks."
+                ),
                 medidas_texto=medidas_texto,
                 notas_usuario=notas_usuario,
                 avoid_line="tilted horizon, Dutch angle, crooked legs, altered furniture shape, oversized/undersized scale, color shift, washed-out fabric, clutter, text, watermarks.",
@@ -936,24 +941,52 @@ class AIPromptServiceV9(AIPromptServiceV8):
             wood_line = self._short_wood_block(w_slot, wa, wood_label) if w_slot else ""
             cam_lock = str(ma.get("camera_angle") or "").strip() or "the exact same camera angle and framing as Image 1"
             if f_slot and w_slot:
-                task_txt = f"Edit Image 1 ({furn_item}): replace BOTH upholstery using Image {f_slot['slot_index']} AND wooden parts using Image {w_slot['slot_index']}."
+                task_txt = (
+                    f"Meticulously analyze Image 1 ({furn_item}), fabric swatch Image {f_slot['slot_index']}, and wood swatch Image {w_slot['slot_index']}. "
+                    f"Accurately replace BOTH 100% of the fabric upholstery using Image {f_slot['slot_index']} AND 100% of the wooden components using Image {w_slot['slot_index']}."
+                )
+                lock_mat = (
+                    f"Strictly preserve exact 3D shape, contours, seams, cushion folds, proportions, and camera angle ({cam_lock}) of Image 1. "
+                    "Remove harsh studio lighting glare/reflections from wood and fabric. DO NOT include any text, numbers, color names, or color palettes."
+                )
+                avoid_mat = "generic fabric, solid flat color, loss of weave pattern, suede, velvet, leather, flat wood color, tilted horizon, Dutch angle, crooked legs, oversized macro weave, color shift, altered geometry, shadows, reflections, text, watermarks."
             elif f_slot:
-                task_txt = f"Edit Image 1 ({furn_item}): replace ONLY the fabric upholstery using Image {f_slot['slot_index']}."
+                task_txt = (
+                    f"Meticulously analyze fabric swatch Image {f_slot['slot_index']} and target furniture Image 1 ({furn_item}). "
+                    f"Accurately replace ONLY the fabric upholstery of Image 1 using Image {f_slot['slot_index']}."
+                )
+                lock_mat = (
+                    f"Strictly preserve exact 3D shape, contours, seams, cushion folds, proportions, camera angle ({cam_lock}), "
+                    "and ALL original wooden/metal legs, frames, and bases of Image 1 (100% untouched). "
+                    "Remove studio lighting glare/reflections; DO NOT include any text, numbers, color names, or color palettes."
+                )
+                avoid_mat = "generic fabric, solid flat color, loss of weave pattern, suede, velvet, leather, altered wood/metal legs, tilted horizon, Dutch angle, oversized macro weave, color shift, altered geometry, shadows, reflections, text, watermarks."
             elif w_slot:
-                task_txt = f"Edit Image 1 ({furn_item}): replace ONLY the wooden parts using Image {w_slot['slot_index']}."
+                task_txt = (
+                    f"Meticulously analyze wood swatch Image {w_slot['slot_index']} and target furniture Image 1 ({furn_item}). "
+                    f"Accurately replace ONLY the wooden components (legs, frame, base) of Image 1 using Image {w_slot['slot_index']}."
+                )
+                lock_mat = (
+                    f"Strictly preserve exact 3D shape, contours, proportions, camera angle ({cam_lock}), "
+                    "and 100% of the original fabric upholstery and cushions of Image 1 (completely untouched). "
+                    "Remove studio lighting glare/reflections; DO NOT include any text, numbers, color names, or color palettes."
+                )
+                avoid_mat = "altered fabric, changed upholstery, flat solid wood color, orange/yellow shift, tilted horizon, Dutch angle, color shift, altered geometry, shadows, reflections, text, watermarks."
             else:
-                task_txt = f"Edit Image 1 ({furn_item}) preserving exact materials and geometry."
+                task_txt = f"Edit Image 1 ({furn_item}) preserving exact materials, colors, and geometry."
+                lock_mat = f"Keep exact 3D shape, seams, folds, proportions, and camera angle ({cam_lock}) of Image 1."
+                avoid_mat = "tilted horizon, Dutch angle, crooked legs, tiny distant furniture, color shift, altered geometry, shadows, reflections, text, watermarks."
             body = self._compose_nb3_prompt(
                 pack=pack,
                 task_line=task_txt,
-                lock_line=f"Keep exact 3D shape, seams, folds, proportions, and camera angle ({cam_lock}) of Image 1.",
+                lock_line=lock_mat,
                 camera_line=CAMERA_LEVEL_LINE,
                 fabric_line=fab_line,
                 wood_line=wood_line,
                 bg_line=self._short_white_bg_line(white_bg_enabled),
                 medidas_texto=medidas_texto,
                 notas_usuario=notas_clean,
-                avoid_line="tilted horizon, Dutch angle, crooked legs, tiny distant furniture, oversized macro weave, flat solid color, color shift, altered geometry, shadows, reflections, extra objects, text, watermarks.",
+                avoid_line=avoid_mat,
                 out_fname=f"{clean_base_name}.png",
             )
             items.append(
@@ -977,8 +1010,10 @@ class AIPromptServiceV9(AIPromptServiceV8):
             )
             bg_ext = (
                 f"{self._short_white_bg_line(True)} "
+                "Remove all harsh studio lighting reflections/glare from wood and fabric. "
                 "Pure #FFFFFF MUST pass cleanly through all open spaces between legs, armrests, slats, woven frames, "
-                "and tempered glass tops (zero trapped grey/room residue, zero white cutout halos along edges)."
+                "and tempered glass tops (zero trapped grey/room residue, zero white cutout halos along edges). "
+                "CRITICAL: DO NOT include any text, numbers, color names, or color palettes."
             )
             if rotate_to_34_right:
                 task_ext = (
@@ -1046,7 +1081,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
             fab_line = self._short_fabric_block(f_slot, fa, fabric_label) if f_slot else ""
             wood_line = self._short_wood_block(w_slot, wa, wood_label) if w_slot else ""
             if is_swatch_hd:
-                task_txt = "Faithful 8K restoration & sharp upscale ONLY of the flat material swatch in Image 1. Sharpen real fibers/grain without inventing patterns."
+                task_txt = "Faithful 8K super-resolution restoration ONLY (NOT a re-creation or redesign) of the flat material swatch in Image 1. Sharpen real fibers/grain without inventing patterns."
                 lock_hd = "0% geometry change, 0% color shift, 0% brightness/hue drift, 0% new patterns. Keep exact full-bleed swatch framing of Image 1."
                 bg_hd = ""
                 cam_line_hd = ""
@@ -1064,7 +1099,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 if notas_clean:
                     cfg_parts.append(f"Configuration directives: {notas_clean}")
                 task_txt = (
-                    f"Faithful 8K ultra-HD restoration & sharp upscale ONLY of the {furn_item} ('{clean_base_name}') in Image 1 "
+                    f"Faithful 8K ultra-HD restoration & super-resolution upscale ONLY (NOT a re-creation or redesign) of the {furn_item} ('{clean_base_name}') in Image 1 "
                     + ("on pure solid white background #FFFFFF (RGB 255,255,255, 0% shadows)." if use_white_hd else "preserving exact original framing.")
                 )
                 lock_hd = (
@@ -1392,6 +1427,101 @@ class AIPromptServiceV9(AIPromptServiceV8):
             "midjourney": item["midjourney_v6"],
             "dims": dims_summary,
             "warnings": warnings,
+        }
+        if app_photo_mode:
+            from services.app_photo_preset import apply_app_photo_preset_to_result
+
+            apply_app_photo_preset_to_result(result, lang="en")
+        return result
+
+    def build_turntable_prompt_pack(
+        self,
+        furniture_name: str,
+        *,
+        furniture_filenames: Optional[List[str]] = None,
+        furniture_bytes_list: Optional[List[bytes]] = None,
+        fabric_label: str = "",
+        fabric_filename: str = "",
+        fabric_bytes: Optional[bytes] = None,
+        fabric_analysis: Optional[Dict[str, Any]] = None,
+        wood_label: str = "",
+        wood_filename: str = "",
+        wood_bytes: Optional[bytes] = None,
+        wood_analysis: Optional[Dict[str, Any]] = None,
+        tipo_mueble: str = "",
+        medidas_texto: str = "",
+        notas_usuario: str = "",
+        frames: int = 12,
+        app_photo_mode: bool = False,
+    ) -> Dict[str, Any]:
+        """Genera un paquete listo para copiar de Giro 360° (12 ángulos) cuando no hay API key o falla el render en vivo."""
+        from services.turntable_v9 import build_turntable_prompt, frame_angles
+
+        clean_base_name = os.path.splitext(str(furniture_name or "Mueble").strip())[0].strip() or "Mueble"
+        furn_item = (tipo_mueble or "").strip() or clean_base_name
+        pack = self.build_v8_reference_pack(
+            mode="catalogo",
+            material_mode="dual",
+            furniture_name=clean_base_name,
+            furniture_filenames=furniture_filenames,
+            furniture_bytes_list=furniture_bytes_list,
+            fabric_label=fabric_label,
+            fabric_filename=fabric_filename,
+            fabric_bytes=fabric_bytes,
+            wood_label=wood_label,
+            wood_filename=wood_filename,
+            wood_bytes=wood_bytes,
+        )
+        f_slot = self._find_slot(pack, "fabric_swatch")
+        w_slot = self._find_slot(pack, "wood_swatch")
+        fab_line = self._short_fabric_block(f_slot, fabric_analysis or {}, fabric_label) if f_slot else ""
+        wood_line = self._short_wood_block(w_slot, wood_analysis or {}, wood_label) if w_slot else ""
+
+        angles = frame_angles(frames)
+        angles_csv = ", ".join(f"{a}°" for a in angles)
+        frame_zero = build_turntable_prompt(0, 0, len(angles), clean_base_name, furn_item, notas_usuario)
+        body = self._compose_nb3_prompt(
+            pack=pack,
+            task_line=(
+                f"Generate a complete 360° turntable sequence ({len(angles)} separate standalone 1:1 frames at {angles_csv}, "
+                f"clockwise every {round(360 / len(angles))}°) of the exact {furn_item} ('{clean_base_name}') from Image 1."
+            ),
+            lock_line=(
+                "FIXED CAMERA & IDENTITY LOCK: Same distance, eye-level height, focal length, scale (~90% centered), "
+                "geometry, and materials in every angle — ONLY the furniture rotates on an invisible turntable. "
+                "NEVER merge into a collage/grid; output Frame 1 (0°) first and each next angle when prompted."
+            ),
+            camera_line=CAMERA_LEVEL_LINE,
+            fabric_line=fab_line,
+            wood_line=wood_line,
+            bg_line=f"BACKGROUND & FRAMING: {WHITE_BG_FRAME_QUALITY_BLOCK}\nFRAME 1 (0°) BASE SPEC:\n{frame_zero}",
+            medidas_texto=medidas_texto,
+            notas_usuario=notas_usuario,
+            avoid_line="collage, grid, contact shadows, drop shadows, reflections, camera zoom drift, geometry drift, color shift, text, watermarks.",
+            out_fname=f"{clean_base_name}_giro_360.png",
+        )
+        item = self._build_nb3_item_dict(
+            item_id="giro_360_prompts",
+            label=f"🔄 Giro 360° ({len(angles)} cuadros) · NB3",
+            short_name="Giro 360°",
+            icon="🔄",
+            prompt_body=body,
+            pack=pack,
+            checklist=[
+                "¿Mantiene cámara, distancia, tamaño y geometría idénticos en los 12 ángulos (0°–330°)?",
+                "¿Fondo blanco puro #FFFFFF y 0% sombras en cada cuadro por separado?",
+            ],
+            out_fname=f"{clean_base_name}_giro_360.png",
+        )
+        result: Dict[str, Any] = {
+            "mode": "giro_360",
+            "model": NANO_BANANA_3_MODEL,
+            "items": [item],
+            "master_ais": item["google_ai_studio"],
+            "master_dal": item["chatgpt_dalle3"],
+            "midjourney": item["midjourney_v6"],
+            "dims": {},
+            "warnings": [],
         }
         if app_photo_mode:
             from services.app_photo_preset import apply_app_photo_preset_to_result

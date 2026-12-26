@@ -573,3 +573,93 @@ class TestSwatchFidelityV9(unittest.TestCase):
         self.assertIn("LÍNEAS Y FIGURAS VISIBLES OBLIGATORIAS", r_web["portada_prompt"])
         self.assertIn("VETAS, LÍNEAS Y FIGURAS OBLIGATORIAS", r_web["portada_prompt"])
 
+    def test_v9_buttons_selectors_giro_fallback_and_v1_grade_locks(self):
+        from services.comment_integrator import integrate_comment_semantically
+
+        svc = AIPromptServiceV9()
+        furn = self._make_solid_png((175, 140, 110))
+        fab = self._make_solid_png((210, 198, 184))
+        wood = self._make_solid_png((115, 78, 45))
+
+        # 1) Material fabric_only: full casco breakdown + wood/metal legs untouched + no OUTPUT FILE NAME leak
+        r_fab = svc.build_prompts(
+            mode="material",
+            material_mode="fabric_only",
+            furniture_name="SOFA_V1_REF",
+            furniture_filenames=["sofa.png"],
+            furniture_bytes_list=[furn],
+            fabric_label="Beige Arena",
+            fabric_filename="beige.png",
+            fabric_bytes=fab,
+        )
+        p_fab = r_fab["items"][0]["google_ai_studio"]
+        self.assertIn("EL CASCO COMPLETO", p_fab)
+        self.assertIn("backrest", p_fab.lower())
+        self.assertIn("armrests", p_fab.lower())
+        self.assertIn("untouched", p_fab.lower())
+        self.assertNotIn("OUTPUT FILE NAME:", p_fab)
+
+        # 2) Material wood_only: explicitly locks upholstery untouched
+        r_wood = svc.build_prompts(
+            mode="material",
+            material_mode="wood_only",
+            furniture_name="SOFA_V1_REF",
+            furniture_filenames=["sofa.png"],
+            furniture_bytes_list=[furn],
+            wood_label="Parota",
+            wood_filename="parota.png",
+            wood_bytes=wood,
+        )
+        p_wood = r_wood["items"][0]["google_ai_studio"]
+        self.assertIn("upholstery", p_wood.lower())
+        self.assertIn("untouched", p_wood.lower())
+
+        # 3) Giro 360° prompt fallback pack works with fabric, wood, measures & app preset
+        r_giro = svc.build_turntable_prompt_pack(
+            furniture_name="SOFA_V1_REF",
+            furniture_filenames=["sofa.png"],
+            furniture_bytes_list=[furn],
+            fabric_label="Beige Arena",
+            fabric_filename="beige.png",
+            fabric_bytes=fab,
+            wood_label="Parota",
+            wood_filename="parota.png",
+            wood_bytes=wood,
+            tipo_mueble="SOFA",
+            medidas_texto="220x95x82",
+            notas_usuario="patas negras",
+            frames=12,
+            app_photo_mode=True,
+        )
+        self.assertEqual(r_giro["mode"], "giro_360")
+        self.assertEqual(len(r_giro["items"]), 1)
+        p_giro = r_giro["items"][0]["google_ai_studio"]
+        self.assertIn("360°", p_giro)
+        self.assertIn("330°", p_giro)
+        self.assertIn("CREATA APP CATALOG PHOTO STANDARD", p_giro)
+
+        # 4) NOTES: stripped cleanly without duplication when weaving user comment
+        r_note = svc.build_prompts(
+            mode="extraer",
+            furniture_name="SILLA",
+            furniture_filenames=["silla.png"],
+            furniture_bytes_list=[furn],
+            notas_usuario="patas negras",
+        )
+        woven = integrate_comment_semantically(r_note["items"][0]["google_ai_studio"], "patas negras", allow_ai=False)
+        self.assertNotIn("\nNOTES:", woven)
+        self.assertIn("matte black", woven.lower())
+
+        # 5) V9 UI contracts: dropdown override callback, Entorno/HD/Giro material selectors, popover click exemption, parent focus
+        v9_src = (REPO_ROOT / "modules" / "prompt_studio_v9.py").read_text(encoding="utf-8")
+        ui_src = (REPO_ROOT / "modules" / "ui_helpers.py").read_text(encoding="utf-8")
+        self.assertIn("_on_main_sb_change_v9", v9_src)
+        self.assertIn('mode in ("catalogo", "vista_suelta", "entorno", "hd", GIRO_MODE_ID)', v9_src)
+        self.assertIn("build_turntable_prompt_pack", v9_src)
+        self.assertIn('prev_main.get("furniture_name") == name', v9_src)
+        self.assertIn("allow_ai=False", v9_src)
+        self.assertIn('t.closest(\'[data-testid="stPopoverBody"]\')', ui_src)
+        self.assertIn("window.parent.focus()", ui_src)
+        self.assertIn("targetWin.focus()", v9_src)
+
+

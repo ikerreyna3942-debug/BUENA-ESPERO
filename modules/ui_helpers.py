@@ -183,6 +183,9 @@ def render_copy_button(
                         if (!imgs.length || !targetWin || !targetWin.navigator || !targetWin.navigator.clipboard || !targetWin.navigator.clipboard.write || typeof targetWin.ClipboardItem !== "function") {{
                             return Promise.reject(new Error("rich_unavailable"));
                         }}
+                        if (targetWin !== window && typeof targetWin.focus === "function") {{
+                            try {{ targetWin.focus(); }} catch (ef) {{}}
+                        }}
                         var htmlBlob = new Blob([buildRichHtml()], {{ type: "text/html" }});
                         var textBlob = new Blob([decoded], {{ type: "text/plain" }});
                         var item = new targetWin.ClipboardItem({{
@@ -197,6 +200,7 @@ def render_copy_button(
                 function tryParentText() {{
                     try {{
                         if (window.parent && window.parent !== window && window.parent.navigator && window.parent.navigator.clipboard && window.parent.navigator.clipboard.writeText) {{
+                            try {{ if (typeof window.parent.focus === "function") window.parent.focus(); }} catch (ef2) {{}}
                             return window.parent.navigator.clipboard.writeText(decoded).then(showOk);
                         }}
                     }} catch (ep) {{}}
@@ -247,7 +251,7 @@ def render_copy_button(
 
 
 def inject_drag_only_uploader_guard() -> None:
-    """En escritorio mantiene 100% Drag & Drop sin abrir explorador; en iPhone/iPad/móvil táctil permite tocar para elegir fotos."""
+    """En escritorio mantiene 100% Drag & Drop sin abrir explorador; en iPhone/iPad/móvil táctil (y popovers como 2054px) permite tocar/clic."""
     st.markdown(
         """
         <style>
@@ -255,6 +259,10 @@ def inject_drag_only_uploader_guard() -> None:
             section[data-testid="stFileUploaderDropzone"] button,
             section[data-testid="stFileUploaderDropzone"] [data-testid="stBaseButton-secondary"] {
                 display: none !important;
+            }
+            div[data-testid="stPopoverBody"] section[data-testid="stFileUploaderDropzone"] button,
+            div[data-testid="stPopoverBody"] section[data-testid="stFileUploaderDropzone"] [data-testid="stBaseButton-secondary"] {
+                display: inline-flex !important;
             }
             section[data-testid="stFileUploaderDropzone"]::after {
                 content: "⬇ Arrastra aquí";
@@ -265,6 +273,10 @@ def inject_drag_only_uploader_guard() -> None:
                 text-align: center;
                 width: 100%;
                 pointer-events: none;
+            }
+            div[data-testid="stPopoverBody"] section[data-testid="stFileUploaderDropzone"]::after {
+                content: none !important;
+                display: none !important;
             }
         }
         @media (pointer: coarse), (hover: none) {
@@ -296,6 +308,7 @@ def inject_drag_only_uploader_guard() -> None:
                     } catch (em) {}
                     var t = ev && ev.target;
                     if (!t || typeof t.closest !== "function") return;
+                    if (t.closest('[data-testid="stPopoverBody"]')) return;
                     var dz = t.closest('section[data-testid="stFileUploaderDropzone"]');
                     if (dz && !t.closest('[data-testid="stFileUploaderDeleteBtn"]')) {
                         ev.preventDefault();
@@ -330,6 +343,8 @@ def integrate_user_comment_into_prompt(
     prompt_text: str,
     user_comment: str = "",
     reference_names: Optional[List[str]] = None,
+    *,
+    allow_ai: bool = True,
 ) -> str:
     """Analiza e integra los comentarios del usuario directamente dentro del cuerpo del prompt (nunca como nota aparte) y declara fotos referenciales como solo ejemplos."""
     base = str(prompt_text or "").strip()
@@ -342,7 +357,7 @@ def integrate_user_comment_into_prompt(
     if comment_clean:
         try:
             from services.comment_integrator import integrate_comment_semantically
-            out = integrate_comment_semantically(out, comment_clean, allow_ai=True)
+            out = integrate_comment_semantically(out, comment_clean, allow_ai=allow_ai)
         except Exception:
             out = base
 
@@ -1136,13 +1151,14 @@ def apply_integrated_prompt_fields(
     *,
     user_comment: str = "",
     reference_names: Optional[List[str]] = None,
+    allow_ai: bool = True,
 ) -> None:
     """Aplica integrate_user_comment_into_prompt de forma idempotente (sin duplicar en reruns sucesivos)."""
     if not isinstance(target, dict):
         return
     clean_comment = str(user_comment or "").strip()
     clean_refs = tuple(str(r).strip() for r in (reference_names or []) if str(r).strip())
-    sig = (clean_comment, clean_refs)
+    sig = (clean_comment, clean_refs, bool(allow_ai))
 
     raw_store = target.get("_raw_prompts_base")
     if not isinstance(raw_store, dict):
@@ -1164,6 +1180,7 @@ def apply_integrated_prompt_fields(
                 base_val,
                 user_comment=clean_comment,
                 reference_names=list(clean_refs),
+                allow_ai=allow_ai,
             )
         else:
             target[pk] = base_val
