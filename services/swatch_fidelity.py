@@ -536,10 +536,9 @@ def format_fabric_fidelity_en(slot_ref: str, fa: Dict[str, Any], label: str = ""
         scale_clause = "Scale macro ~97% to real viewing distance with crisp micro-weave threads (never flat solid)."
 
     return (
-        f"UPHOLSTERY ({slot_ref} — {f_name}): Meticulously analyze {slot_ref} and apply uniformly across 100% of "
-        f"EL CASCO COMPLETO / entire upholstered shell (exterior & interior backrest, armrests, side panels, skirt/base) "
-        f"AND ALL seat/back cushions. {color_clause}{pattern_clause}. {scale_clause} "
-        f"Remove studio lighting glare/reflections from fabric; 0% color shift; strictly keep wood/metal legs & non-upholstered frame untouched."
+        f"UPHOLSTERY ({slot_ref} — {f_name}): Cover 100% of EL CASCO COMPLETO "
+        f"(backrest, armrests, sides, skirt/base) & ALL cushions. {color_clause}{pattern_clause}. {scale_clause} "
+        f"No glare; 0% color shift; wood/metal legs untouched."
     )
 
 
@@ -590,8 +589,8 @@ def format_wood_fidelity_en(slot_ref: str, wa: Dict[str, Any], label: str = "") 
     fin_clause = f" | FINISH: {w_fin}" if w_fin else ""
 
     return (
-        f"WOOD ({slot_ref} — {w_name}): Replace ONLY wooden legs, frame & base (vertical grain on legs, horizontal on rails/aprons). "
-        f"{color_clause}{grain_clause}{fin_clause}. Remove harsh studio glare/reflections; 0% tone shift; never flat brown; keep fabric upholstery 100% untouched."
+        f"WOOD ({slot_ref} — {w_name}): Wooden legs/frame/base ONLY (vertical on legs, horizontal on rails). "
+        f"{color_clause}{grain_clause}{fin_clause}. No glare; 0% tone shift; never flat brown; upholstery untouched."
     )
 
 
