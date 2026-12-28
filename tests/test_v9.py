@@ -662,4 +662,41 @@ class TestSwatchFidelityV9(unittest.TestCase):
         self.assertIn("window.parent.focus()", ui_src)
         self.assertIn("targetWin.focus()", v9_src)
 
+    def test_folded_monochrome_plain_weave_never_hallucinates_relief(self):
+        import io
+        import numpy as np
+        from PIL import Image, ImageDraw
+        from services.swatch_fidelity import analyze_swatch_exact, format_fabric_fidelity_en, format_fabric_fidelity_es
+
+        # Simula muestra neutra de lino fino (tipo DISTRACTION_NATURAL.jpg) con doblez triangular superior sombreado
+        rng = np.random.default_rng(7)
+        arr = np.full((320, 320, 3), [180, 177, 175], dtype=np.int16)
+        # Micro-trama monocromática regular (alto contraste de luz/sombra en escala de grises, pero 0 croma distinto)
+        yy, xx = np.mgrid[0:320, 0:320]
+        weave = (((xx % 4 < 2) ^ (yy % 4 < 2)).astype(np.int16) * 2 - 1) * 22
+        arr += weave[:, :, None] + rng.integers(-3, 4, size=(320, 320, 1))
+        im = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGB")
+        draw = ImageDraw.Draw(im)
+        # Solapa triangular doblada arriba con sombra rasante y brillo quemado
+        draw.polygon([(0, 0), (260, 0), (140, 155)], fill=(235, 229, 218))
+        draw.line([(0, 0), (140, 155), (260, 0)], fill=(110, 105, 98), width=5)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        swatch_bytes = buf.getvalue()
+
+        res = analyze_swatch_exact(swatch_bytes, material_type="fabric", sample_name="DISTRACTION NATURAL")
+        self.assertEqual(res["pattern_kind"], "micro_weave")
+        self.assertFalse(res["has_visible_pattern"])
+        self.assertEqual(len(res["palette_hex"]), 1)
+
+        en = format_fabric_fidelity_en('Image 2 "DISTRACTION_NATURAL.jpg"', res, "DISTRACTION NATURAL")
+        es = format_fabric_fidelity_es("DISTRACTION_NATURAL.jpg", res, "DISTRACTION NATURAL")
+        self.assertIn("~97%", en)
+        self.assertIn("~97%", es)
+        self.assertNotIn("3D RELIEF FIGURES", en)
+        self.assertNotIn("LINES/FIGURES:", en)
+        self.assertIn("no invented relief/squiggles", en)
+        self.assertIn("Ignore folded corners, triangular flaps", en)
+        self.assertIn("Ignora dobleces, esquinas dobladas", es)
+
 

@@ -168,6 +168,9 @@ class TestDesktopPackagingAndPhotos(unittest.TestCase):
         self.assertIn("PORTABLE_EXECUTABLE_DIR", main_js)
         self.assertIn("stopBackend();", main_js)
         self.assertIn("autoUpdater.quitAndInstall", main_js)
+        self.assertIn("defaultId: 0", main_js)
+        self.assertIn("cancelId: 0", main_js)
+        self.assertIn("UPDATE_CHECK_INTERVAL_MS_FAST", main_js)
 
         wf = (REPO_ROOT / ".github" / "workflows" / "build-desktop.yml").read_text(encoding="utf-8")
         self.assertIn('npm version "1.4.${{ github.run_number }}"', wf)

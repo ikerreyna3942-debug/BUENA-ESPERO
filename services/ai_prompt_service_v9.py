@@ -142,8 +142,9 @@ class AIPromptServiceV9(AIPromptServiceV8):
         """Analiza píxeles reales (boost=0.0, HEX/RGB exacto + líneas/figuras/textura) y enriquece opcionalmente con visión IA."""
         from services.swatch_fidelity import analyze_swatch_exact
 
-        clean_name = os.path.splitext(str(sample_name or "Muestra de tela").strip())[0].replace("_", " ").strip() or "Muestra de tela"
-        exact = analyze_swatch_exact(fabric_bytes, material_type="fabric", sample_name=clean_name)
+        clean_name = os.path.splitext(str(sample_name or "").strip())[0].replace("_", " ").strip()
+        fallback_name = clean_name or "Muestra de tela"
+        exact = analyze_swatch_exact(fabric_bytes, material_type="fabric", sample_name=fallback_name)
         if not fabric_bytes:
             return exact
         try:
@@ -157,10 +158,11 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     merged["name"] = clean_name or vis_name
                 vis_tex = str(res.get("texture_detail") or "").strip()
                 if vis_tex and "micro-weave texture with authentic depth" not in vis_tex.lower():
-                    merged["texture_detail"] = f"{exact['texture_detail']} | {vis_tex}"
+                    merged["vision_texture_detail"] = vis_tex
+                    merged["texture_detail"] = vis_tex
                 vis_col = str(res.get("color_description") or "").strip()
                 if vis_col and "tono y matiz" not in vis_col.lower():
-                    merged["color_description"] = f"{exact['color_description']} ({vis_col})"
+                    merged["vision_color_description"] = vis_col
                 if res.get("finish_type"):
                     merged["finish_type"] = str(res["finish_type"]).strip()
                 return merged

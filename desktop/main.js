@@ -331,6 +331,8 @@ function createMainWindow(targetUrl) {
   mainWindow.loadURL(targetUrl);
 }
 
+const UPDATE_CHECK_INTERVAL_MS_FAST = 30 * 60 * 1000;
+
 function setupDesktopAutoUpdater() {
   if (!autoUpdater || !app.isPackaged) return;
   if (process.platform !== 'win32') return;
@@ -344,30 +346,44 @@ function setupDesktopAutoUpdater() {
     return;
   }
 
+  let installingUpdate = false;
+  const installAndRestartNow = () => {
+    if (installingUpdate) return;
+    installingUpdate = true;
+    isQuitting = true;
+    stopBackend();
+    try {
+      autoUpdater.quitAndInstall(false, true);
+    } catch (_eQuit) {
+      installingUpdate = false;
+    }
+  };
+
   autoUpdater.on('error', () => {});
   autoUpdater.on('update-downloaded', (info) => {
     const ver = String((info && info.version) || '').trim();
     if (ver && updatePromptShownForVersion === ver) return;
     updatePromptShownForVersion = ver || 'downloaded';
     const parentWin = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : undefined;
+    // Actualización obligatoria: se instala y reinicia automáticamente al cerrar el aviso
+    const autoRestartTimer = setTimeout(installAndRestartNow, 15000);
+    if (autoRestartTimer && typeof autoRestartTimer.unref === 'function') autoRestartTimer.unref();
     dialog.showMessageBox(parentWin, {
       type: 'info',
-      title: 'Estudio IA — Actualización lista',
-      message: ver ? `Nueva versión ${ver} lista para instalar` : 'Actualización lista para instalar',
-      detail: 'Si estás generando una foto o subiendo archivos, elige "Al cerrar" para instalarla al terminar.',
-      buttons: ['Reiniciar ahora', 'Al cerrar'],
-      defaultId: 1,
-      cancelId: 1,
+      title: 'Estudio IA — Actualización obligatoria',
+      message: ver ? `Actualizando automáticamente a la versión ${ver}` : 'Actualizando automáticamente',
+      detail: 'Se descargó la corrección más reciente. El programa se reiniciará ahora para aplicar los cambios.',
+      buttons: ['Actualizar y reiniciar ahora'],
+      defaultId: 0,
+      cancelId: 0,
       noLink: true,
-    }).then((res) => {
-      if (res && res.response === 0) {
-        isQuitting = true;
-        stopBackend();
-        try {
-          autoUpdater.quitAndInstall(false, true);
-        } catch (_eQuit) {}
-      }
-    }).catch(() => {});
+    }).then(() => {
+      clearTimeout(autoRestartTimer);
+      installAndRestartNow();
+    }).catch(() => {
+      clearTimeout(autoRestartTimer);
+      installAndRestartNow();
+    });
   });
 
   const runCheck = () => {
@@ -376,9 +392,9 @@ function setupDesktopAutoUpdater() {
     } catch (_eChk) {}
   };
 
-  const initialTimer = setTimeout(runCheck, 4000);
+  const initialTimer = setTimeout(runCheck, 1500);
   if (initialTimer && typeof initialTimer.unref === 'function') initialTimer.unref();
-  updateCheckTimer = setInterval(runCheck, UPDATE_CHECK_INTERVAL_MS);
+  updateCheckTimer = setInterval(runCheck, UPDATE_CHECK_INTERVAL_MS_FAST);
   if (updateCheckTimer && typeof updateCheckTimer.unref === 'function') updateCheckTimer.unref();
 }
 
