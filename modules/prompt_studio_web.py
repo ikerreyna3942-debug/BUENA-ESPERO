@@ -414,6 +414,17 @@ section[data-testid="stFileUploaderDropzone"] {
                 if not all_photos_triples:
                     st.error("Sube o selecciona al menos 1 foto del mueble.")
                 else:
+                    from services.swatch_fidelity import validate_material_slot
+
+                    _furn_names = [nm for nm, _raw, _b in all_photos_triples]
+                    _furn_bytes = [raw for _nm, raw, _b in all_photos_triples]
+                    _slot_err = (
+                        validate_material_slot(wood_bytes, wood_name or wood_label, "wood", _furn_names, _furn_bytes)
+                        or validate_material_slot(fabric_bytes, fabric_name or fabric_label, "fabric", _furn_names, _furn_bytes)
+                    )
+                    if _slot_err:
+                        st.error(_slot_err)
+                if all_photos_triples and not _slot_err:
                     eff_tipo = tipo_mueble
                     eff_medidas = medidas_final
                     sku_info = sku.get("data_loaded") if isinstance(sku.get("data_loaded"), dict) else None

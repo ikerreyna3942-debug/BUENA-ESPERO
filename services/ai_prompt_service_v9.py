@@ -595,6 +595,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
         avoid_line: str = "",
         out_fname: str = "",
         camera_line: str = "",
+        emit_no_swatch_lock: bool = True,
     ) -> str:
         _ = out_fname
         lines: List[str] = [
@@ -612,6 +613,15 @@ class AIPromptServiceV9(AIPromptServiceV8):
             lines.append(fabric_line)
         if wood_line:
             lines.append(wood_line)
+        if emit_no_swatch_lock:
+            has_f = bool(fabric_line or self._find_slot(pack, "fabric_swatch"))
+            has_w = bool(wood_line or self._find_slot(pack, "wood_swatch"))
+            if not has_f and not has_w:
+                lines.append("NO wood/fabric swatch attached: keep original wood & upholstery untouched.")
+            elif not has_w:
+                lines.append("NO wood swatch attached: keep original wood/base untouched.")
+            elif not has_f:
+                lines.append("NO fabric swatch attached: keep original upholstery untouched.")
         if bg_line:
             lines.append(bg_line)
         if notas_usuario and notas_usuario.strip():
@@ -685,6 +695,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 notas_usuario=notas_usuario,
                 avoid_line="3D shading, colors, textures, gradients, perspective distortion, messy lines, watermarks.",
                 out_fname=out_fname,
+                emit_no_swatch_lock=False,
             )
             return self._build_nb3_item_dict(
                 item_id=view_id,
@@ -1130,6 +1141,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                 notas_usuario=notas_clean,
                 avoid_line=avoid_hd,
                 out_fname=f"{clean_base_name}.png",
+                emit_no_swatch_lock=not is_swatch_hd,
             )
             items.append(
                 self._build_nb3_item_dict(
@@ -1229,6 +1241,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
                         notas_usuario=notas_clean,
                         avoid_line="tilted horizon, Dutch angle, color shift, altered geometry, wrong camera angle, shadows, reflections, text, watermarks.",
                         out_fname=out_fn,
+                        emit_no_swatch_lock=False,
                     )
                 items.append(
                     self._build_nb3_item_dict(
@@ -1391,6 +1404,7 @@ class AIPromptServiceV9(AIPromptServiceV8):
             notas_usuario=notas_clean,
             avoid_line=avoid_34,
             out_fname=f"{clean_base_name}.png",
+            emit_no_swatch_lock=not is_plano,
         )
         item = self._build_nb3_item_dict(
             item_id="vista_3_4_derecha_2054",

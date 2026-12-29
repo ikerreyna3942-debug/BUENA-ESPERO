@@ -699,4 +699,102 @@ class TestSwatchFidelityV9(unittest.TestCase):
         self.assertIn("Ignore folded corners, triangular flaps", en)
         self.assertIn("Ignora dobleces, esquinas dobladas", es)
 
+    def test_material_slot_guard_and_no_swatch_lock(self):
+        import io
+        from PIL import Image
+        from services.swatch_fidelity import validate_material_slot
+        from services.web_marca_prompt_service import web_marca_prompt_service
+        from services.web_prompt_service import web_prompt_service
+
+        def _mk_png(rgb):
+            buf = io.BytesIO()
+            Image.new("RGB", (120, 120), rgb).save(buf, format="PNG")
+            return buf.getvalue()
+
+        furn = _mk_png((200, 195, 190))
+        swatch = _mk_png((115, 82, 54))
+        fake_catalog = {
+            "GMMBANGIOPER": {"sku": "GMMBANGIOPER", "tipo_mueble": "BANCA", "nombre": "BANCA GIORGIO BLANCO PERLA"},
+            "TELALINO": {"sku": "TELALINO", "tipo_mueble": "TELA", "nombre": "TELA LINO NATURAL"},
+        }
+        lookup = lambda k: fake_catalog.get(k)
+
+        # 1) Furniture SKU in Madera / Tela slots is blocked
+        err_w = validate_material_slot(swatch, "GMMBANGIOPER.jpg", "wood", ["otra.jpg"], [furn], sku_lookup_fn=lookup)
+        self.assertIsNotNone(err_w)
+        self.assertIn("GMMBANGIOPER", err_w)
+        self.assertIn("BANCA", err_w)
+        err_f = validate_material_slot(swatch, "GMMBANGIOPER_frontal.png", "fabric", ["otra.jpg"], [furn], sku_lookup_fn=lookup)
+        self.assertIsNotNone(err_f)
+        self.assertIn("GMMBANGIOPER", err_f)
+
+        # 2) Exact duplicate bytes or same filename as Mueble is blocked
+        err_dup_b = validate_material_slot(furn, "muestra_x.jpg", "wood", ["banca.jpg"], [furn], sku_lookup_fn=lookup)
+        self.assertIsNotNone(err_dup_b)
+        self.assertIn("idéntica", err_dup_b)
+        err_dup_n = validate_material_slot(swatch, "BANCA_GIORGIO.jpg", "fabric", ["BANCA_GIORGIO.png"], [furn], sku_lookup_fn=lookup)
+        self.assertIsNotNone(err_dup_n)
+        self.assertIn("ya está cargado", err_dup_n)
+
+        # 3) Real swatch names and swatch catalog entries pass
+        self.assertIsNone(validate_material_slot(swatch, "NOGAL.jpg", "wood", ["silla.jpg"], [furn], sku_lookup_fn=lookup))
+        self.assertIsNone(validate_material_slot(swatch, "TELALINO.jpg", "fabric", ["silla.jpg"], [furn], sku_lookup_fn=lookup))
+
+        # 4) V9 explicit NO wood/fabric swatch lock (none / fabric-only / wood-only)
+        svc = AIPromptServiceV9()
+        r_none = svc.build_prompts(mode="extraer", furniture_name="BANCA", furniture_filenames=["GMMBANGIOPER.jpg"], furniture_bytes_list=[furn])
+        self.assertIn("NO wood/fabric swatch attached", r_none["items"][0]["google_ai_studio"])
+
+        r_fab_only = svc.build_prompts(
+            mode="material",
+            material_mode="fabric_only",
+            furniture_name="SILLA",
+            furniture_filenames=["silla.png"],
+            furniture_bytes_list=[furn],
+            fabric_label="LINO",
+            fabric_filename="lino.png",
+            fabric_bytes=swatch,
+        )
+        p_fab = r_fab_only["items"][0]["google_ai_studio"]
+        self.assertIn("NO wood swatch attached", p_fab)
+        self.assertNotIn("NO fabric swatch attached", p_fab)
+
+        r_wood_only = svc.build_prompts(
+            mode="material",
+            material_mode="wood_only",
+            furniture_name="SILLA",
+            furniture_filenames=["silla.png"],
+            furniture_bytes_list=[furn],
+            wood_label="NOGAL",
+            wood_filename="nogal.png",
+            wood_bytes=swatch,
+        )
+        p_wood = r_wood_only["items"][0]["google_ai_studio"]
+        self.assertIn("NO fabric swatch attached", p_wood)
+        self.assertNotIn("NO wood swatch attached", p_wood)
+
+        # 5) Página & Web include explicit NO wood/fabric swatch lock when empty
+        pw = web_prompt_service.build_web_pack([("GMMBANGIOPER.jpg", furn)], sku_code="GMMBANGIOPER")
+        pw_txt = str(pw.get("master_prompt") or "")
+        self.assertIn("NO fabric swatch attached", pw_txt)
+        self.assertIn("NO wood swatch attached", pw_txt)
+
+        pwm = web_marca_prompt_service.build_brand_web_prompts(
+            [("GMMBANGIOPER.jpg", furn)],
+            brand_label="Keu",
+            sku_code="GMMBANGIOPER",
+        )
+        pwm_txt = str(pwm.get("english_prompt") or "")
+        self.assertIn("NO fabric swatch attached", pwm_txt)
+        self.assertIn("NO wood swatch attached", pwm_txt)
+        pwm_es = str(pwm.get("portada_prompt") or "")
+        self.assertIn("Sin muestra de tela adjunta", pwm_es)
+        self.assertIn("Sin muestra de madera adjunta", pwm_es)
+
+        # 6) Guard is wired into V9, Página, and Web studio modules
+        for rel in ("modules/prompt_studio_v9.py", "modules/prompt_studio_web.py", "modules/prompt_studio_web_marca.py"):
+            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("validate_material_slot", src, f"Missing guard in {rel}")
+
+
 

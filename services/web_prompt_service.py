@@ -472,6 +472,8 @@ class WebPromptService:
                 f"AND ALL cushions. {f_detail} STRICTLY PROTECT all wood/metal legs, frames, and exposed bases "
                 "(NEVER tint wood/metal with fabric). NEVER leave tiled fabric swatch in the background."
             )
+        else:
+            material_clauses.append("NO fabric swatch attached — keep original upholstery fabric & color untouched.")
         if has_wood:
             from services.swatch_fidelity import analyze_swatch_exact, format_wood_fidelity_en
 
@@ -483,6 +485,8 @@ class WebPromptService:
                 f"OPTIONAL WOOD REPLACEMENT ACTIVE ({clean_wood or w_ref}): {w_detail} "
                 "STRICTLY PROTECT all upholstered fabric/leather parts with zero color bleed."
             )
+        else:
+            material_clauses.append("NO wood swatch attached — keep original wood/metal legs & base untouched.")
         if not has_fabric and not has_wood:
             material_clauses.append(
                 "STRICT ORIGINAL PRESERVATION (ZERO MODIFICATIONS): Keep 100% of the original furniture geometry, "

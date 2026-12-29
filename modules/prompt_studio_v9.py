@@ -2195,6 +2195,15 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             if not target_furn_bytes:
                 status_slot.error("⚠️ Elige o sube la foto del mueble.")
             else:
+                from services.swatch_fidelity import validate_material_slot
+
+                _slot_err_34 = (
+                    validate_material_slot(wood_bytes, wood_name, "wood", target_furn_names, target_furn_bytes)
+                    or validate_material_slot(fabric_bytes, fabric_name, "fabric", target_furn_names, target_furn_bytes)
+                )
+                if _slot_err_34:
+                    status_slot.error(_slot_err_34)
+            if target_furn_bytes and not _slot_err_34:
                 status_slot.info("⏳ Analizando y generando 3/4 Derecha (Nano Banana 3)...")
                 try:
                     copied_furn_files = [
@@ -2309,6 +2318,15 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
             if not giro_src:
                 status_slot.error("⚠️ Elige o sube la foto del mueble.")
             else:
+                from services.swatch_fidelity import validate_material_slot
+
+                _slot_err_giro = (
+                    validate_material_slot(wood_bytes, wood_name, "wood", giro_names, giro_src)
+                    or validate_material_slot(fabric_bytes, fabric_name, "fabric", giro_names, giro_src)
+                )
+                if _slot_err_giro:
+                    status_slot.error(_slot_err_giro)
+            if giro_src and not _slot_err_giro:
                 copied_giro_files = [
                     resolve_copied_photo_filename(fn, f"mueble_{i + 1}.png")
                     for i, fn in enumerate(giro_names)
@@ -2440,6 +2458,14 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     err = "⚠️ Selecciona madera."
                 elif mode == "material" and material_mode in ("fabric_only", "dual") and not fabric_bytes:
                     err = "⚠️ Selecciona tela."
+
+            if not err:
+                from services.swatch_fidelity import validate_material_slot
+
+                err = (
+                    validate_material_slot(wood_bytes, wood_name, "wood", m_names, m_bytes)
+                    or validate_material_slot(fabric_bytes, fabric_name, "fabric", m_names, m_bytes)
+                )
 
             if err:
                 status_slot.error(err)

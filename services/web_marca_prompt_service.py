@@ -547,6 +547,9 @@ class WebMarcaPromptService:
                 f"OPTIONAL FABRIC REPLACEMENT ACTIVE ({clean_fabric or f_ref}): "
                 + format_fabric_fidelity_en(f'attached fabric swatch "{f_ref}"', f_exact, clean_fabric or f_ref)
             )
+        else:
+            mat_override_es_parts.append("Sin muestra de tela adjunta: conserva la tapicería original intacta.")
+            mat_override_en_parts.append("NO fabric swatch attached — keep original upholstery untouched.")
         if has_wood:
             from services.swatch_fidelity import (
                 analyze_swatch_exact,
@@ -562,6 +565,9 @@ class WebMarcaPromptService:
                 f"OPTIONAL WOOD REPLACEMENT ACTIVE ({clean_wood or w_ref}): "
                 + format_wood_fidelity_en(f'attached wood swatch "{w_ref}"', w_exact, clean_wood or w_ref)
             )
+        else:
+            mat_override_es_parts.append("Sin muestra de madera adjunta: conserva madera/base original intacta.")
+            mat_override_en_parts.append("NO wood swatch attached — keep original wood/base untouched.")
 
         mat_override_es = ("\n- " + "\n- ".join(mat_override_es_parts)) if mat_override_es_parts else ""
         mat_override_en = ("\n- " + "\n- ".join(mat_override_en_parts)) if mat_override_en_parts else ""

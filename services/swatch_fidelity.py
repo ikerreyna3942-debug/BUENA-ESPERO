@@ -17,9 +17,13 @@ Extrae directamente de los píxeles de la foto original:
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import os
-from typing import Any, Dict, List, Optional, Tuple
+import re
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -689,3 +693,153 @@ def format_wood_fidelity_es(ref_name: str, wa: Dict[str, Any], label: str = "") 
         f"y textura de la muestra de madera adjunta en todas las piezas de madera.{pal_txt}{grain_txt} "
         "Protege 100% las áreas tapizadas."
     )
+
+
+_GENERIC_STEMS = frozenset({
+    "foto", "mueble", "img", "image", "tela", "madera", "muestra", "swatch",
+    "vista", "front", "frontal", "lateral", "trasera", "rear", "back", "side",
+})
+
+_COMMON_MATERIAL_WORDS = frozenset({
+    "NOGAL", "PAROTA", "ENCINO", "ROBLE", "TECA", "FRESNO", "TZALAM", "CEDRO",
+    "CAOBA", "OLMO", "BEJUCO", "RATAN", "MARMOL", "MADERA", "TELA", "LINO",
+    "BOUCLE", "VELVET", "TERCIOPELO", "PIEL", "CUERO", "NATURAL", "BLANCO",
+    "NEGRO", "GRIS", "BEIGE", "ARENA", "CREMA", "IVORY", "HUESO", "TAUPE",
+    "CAFE", "NUEZ", "MIEL", "TABACO", "AVENA", "PERLA", "OXFORD",
+})
+
+_SWATCH_CATALOG_PREFIXES = ("TELA", "MADERA", "MUESTRA", "SWATCH", "TAPIZ")
+
+
+def _norm_alnum_upper(text: str) -> str:
+    return re.sub(r"[^A-Z0-9]+", "", str(text or "").upper())
+
+
+def _extract_candidate_sku_tokens(filename: str) -> List[str]:
+    stem = os.path.splitext(os.path.basename(str(filename or "").strip()))[0].strip()
+    if not stem:
+        return []
+    tokens: List[str] = []
+    full_norm = _norm_alnum_upper(stem)
+    if len(full_norm) >= 5 and full_norm not in _COMMON_MATERIAL_WORDS:
+        tokens.append(full_norm)
+    parts = [p for p in re.split(r"[\s_\-\.]+", stem) if p]
+    if parts:
+        head = _norm_alnum_upper(parts[0])
+        if len(head) >= 5 and head not in _COMMON_MATERIAL_WORDS and head not in tokens:
+            tokens.append(head)
+    return tokens
+
+
+def _default_cached_sku_lookup(sku_token: str) -> Optional[Dict[str, Any]]:
+    """Busca un SKU únicamente en cachés locales en memoria/disco (CERO llamadas de red)."""
+    key = str(sku_token or "").strip().upper()
+    if not key:
+        return None
+    try:
+        from services.sheets_service import sheets_service
+
+        for attr in ("_sku_catalog_cache", "_sku_dims_ro_cache"):
+            cache_obj = getattr(sheets_service, attr, None)
+            if isinstance(cache_obj, dict) and cache_obj:
+                hit = cache_obj.get(key)
+                if isinstance(hit, dict):
+                    return hit
+        # Revisar cachés locales en disco si ya existen (sin red)
+        repo_static = Path(__file__).resolve().parent.parent / "static" / "sku_dimensions.json"
+        disk_paths = [
+            getattr(sheets_service, "_sku_disk_cache_path", None),
+            repo_static,
+        ]
+        for dp in disk_paths:
+            if not dp:
+                continue
+            p = Path(dp)
+            if not p.is_file():
+                continue
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                pool = raw.get("items") if isinstance(raw.get("items"), dict) else raw
+                hit = pool.get(key)
+                if isinstance(hit, dict):
+                    return hit
+    except Exception:
+        return None
+    return None
+
+
+def _is_furniture_catalog_entry(entry: Dict[str, Any]) -> Tuple[bool, str]:
+    tipo = str(entry.get("tipo_mueble") or entry.get("categoria") or "").strip()
+    nombre = str(entry.get("nombre") or entry.get("descripcion") or "").strip()
+    label = (tipo or nombre or "MUEBLE").upper()
+    for pfx in _SWATCH_CATALOG_PREFIXES:
+        if tipo.upper().startswith(pfx) or nombre.upper().startswith(pfx):
+            return False, label
+    if not tipo and not nombre:
+        return False, ""
+    return True, label
+
+
+def validate_material_slot(
+    slot_bytes: Optional[bytes],
+    slot_filename: str,
+    slot_kind: str,
+    furniture_filenames: Sequence[str] = (),
+    furniture_bytes_list: Sequence[bytes] = (),
+    sku_lookup_fn: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+) -> Optional[str]:
+    """
+    Valida que el archivo cargado en 🪵 Madera o 🧵 Tela NO sea un mueble del catálogo
+    (p. ej. GMMBANGIOPER -> BANCA) ni una copia exacta del archivo cargado en 🛋️ Mueble.
+    Devuelve un mensaje de error claro en español o None si es válido.
+    """
+    if not slot_bytes and not str(slot_filename or "").strip():
+        return None
+
+    is_wood = "wood" in (slot_kind or "").lower() or "madera" in (slot_kind or "").lower()
+    slot_label = "🪵 Madera" if is_wood else "🧵 Tela"
+    mat_word = "madera" if is_wood else "tela"
+    display_name = os.path.basename(str(slot_filename or "").strip()) or (
+        "madera.png" if is_wood else "tela.png"
+    )
+    stem_display = os.path.splitext(display_name)[0].strip() or display_name
+
+    # 1. Evitar exactamente la misma imagen cargada en Mueble (bytes idénticos)
+    if slot_bytes:
+        slot_hash = hashlib.sha256(bytes(slot_bytes)).hexdigest()
+        for f_raw in furniture_bytes_list or ():
+            if f_raw and len(f_raw) == len(slot_bytes):
+                if hashlib.sha256(bytes(f_raw)).hexdigest() == slot_hash:
+                    return (
+                        f'⚠️ La foto "{display_name}" en {slot_label} es idéntica a la foto del mueble. '
+                        f'Quítala de {slot_label} o sube únicamente la muestra real de {mat_word}.'
+                    )
+
+    # 2. Evitar mismo nombre de archivo que alguna foto cargada en Mueble
+    slot_stem_norm = _norm_alnum_upper(stem_display)
+    if len(slot_stem_norm) >= 4 and slot_stem_norm.lower() not in _GENERIC_STEMS:
+        for fn in furniture_filenames or ():
+            f_stem = os.path.splitext(os.path.basename(str(fn or "").strip()))[0]
+            f_norm = _norm_alnum_upper(f_stem)
+            if f_norm and f_norm == slot_stem_norm:
+                return (
+                    f'⚠️ "{display_name}" ya está cargado en 🛋️ Mueble y no debe ir en {slot_label}. '
+                    f'Deja {slot_label} vacío o sube la muestra real de {mat_word}.'
+                )
+
+    # 3. Detectar SKUs de muebles en el catálogo local/caché (cero red)
+    lookup = sku_lookup_fn if callable(sku_lookup_fn) else _default_cached_sku_lookup
+    for tok in _extract_candidate_sku_tokens(display_name):
+        try:
+            entry = lookup(tok)
+        except Exception:
+            entry = None
+        if isinstance(entry, dict):
+            is_furn, tipo_lbl = _is_furniture_catalog_entry(entry)
+            if is_furn:
+                return (
+                    f'⚠️ "{tok}" es un mueble ({tipo_lbl}), no una muestra de {mat_word}. '
+                    f'Colócalo en 🛋️ Mueble y deja {slot_label} vacío (o sube la muestra real de {mat_word}).'
+                )
+
+    return None
