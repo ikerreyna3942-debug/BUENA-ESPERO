@@ -114,11 +114,18 @@ class TestSkuConnectionAndAppPhotoPreset(unittest.TestCase):
             assert info is not None
             self.assertEqual(info["sku"], "ATXMESBLO170")
             self.assertEqual(info["tipo_mueble"], "MESA DE COMEDOR")
+            self.assertEqual(info["col_z"], "MESA DE COMEDOR")
             self.assertEqual(info["medidas"], "170 cm frente x 110 cm fondo x 76 cm alto")
             self.assertEqual(info["frente"], "170")
             self.assertEqual(info["fondo"], "110")
             self.assertEqual(info["alto"], "76")
             self.assertTrue(bool(svc._sku_catalog_cache))
+
+            from modules.sku_banner import build_sku_col_z_concat
+            self.assertEqual(build_sku_col_z_concat("atxmesblo170", info), "ATXMESBLO170 MESA DE COMEDOR")
+            banner_src = (REPO_ROOT / "modules" / "sku_banner.py").read_text(encoding="utf-8")
+            self.assertIn("field_sku_col_z_", banner_src)
+            self.assertIn('"sku_col_z"', banner_src)
 
     def test_atxmesblo170_merges_mcp_photo_with_readonly_dimensions(self) -> None:
         mcp_csv = (

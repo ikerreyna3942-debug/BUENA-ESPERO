@@ -796,5 +796,55 @@ class TestSwatchFidelityV9(unittest.TestCase):
             src = (REPO_ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("validate_material_slot", src, f"Missing guard in {rel}")
 
+    def test_v9_and_v7_fabric_photorealism_v1_plus(self):
+        from services.ai_prompt_service_v7 import ai_prompt_service_v7
+        from services.swatch_fidelity import format_fabric_fidelity_en
+
+        fa = {
+            "name": "Lino Arena",
+            "palette_summary": "#D2C6B8 (light warm beige, uniform)",
+            "vision_color_description": "beige arena cálido con vetas sutiles marfil",
+            "texture_detail": "fine woven linen",
+            "has_visible_pattern": False,
+            "pattern_kind": "micro_weave",
+        }
+        en = format_fabric_fidelity_en('Image 2 "lino.jpg"', fa, "Lino Arena")
+        self.assertIn("beige arena cálido con vetas sutiles marfil", en)
+        self.assertIn("DSLR REALISM", en)
+        self.assertIn("CGI", en)
+        self.assertIn("97%", en)
+
+        svc = AIPromptServiceV9()
+        furn = self._make_solid_png((175, 140, 110))
+        fab = self._make_solid_png((210, 198, 184))
+        r_v9 = svc.build_prompts(
+            mode="material",
+            material_mode="fabric_only",
+            furniture_name="SOFA_REAL",
+            furniture_filenames=["sofa.png"],
+            furniture_bytes_list=[furn],
+            fabric_label="Lino Arena",
+            fabric_filename="lino.png",
+            fabric_bytes=fab,
+            fabric_analysis=fa,
+        )
+        p_v9 = r_v9["items"][0]["google_ai_studio"]
+        self.assertLess(len(p_v9), 2300)
+        self.assertIn("DSLR REALISM", p_v9)
+        self.assertIn("CGI", p_v9)
+
+        r_v7 = ai_prompt_service_v7.build_prompts(
+            mode="material",
+            material_mode="fabric_only",
+            furniture_name="SOFA_REAL",
+            furniture_filenames=["sofa.png"],
+            fabric_label="Lino Arena",
+            fabric_filename="lino.png",
+            fabric_analysis=fa,
+        )
+        p_v7 = r_v7["items"][0]["google_ai_studio"]
+        self.assertIn("PHOTOREALISTIC DSLR TAILORING", p_v7)
+        self.assertIn("NEVER CGI", p_v7)
+
 
 

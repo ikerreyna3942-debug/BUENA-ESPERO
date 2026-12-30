@@ -150,6 +150,7 @@ def render_prompt_studio_web_marca() -> None:
         st.session_state["sku_input_web_marca"] = ""
         st.session_state["field_tipo_web_marca"] = ""
         st.session_state["field_medidas_web_marca"] = ""
+        st.session_state["field_sku_col_z_web_marca"] = ""
 
     release_drag_only_uploader_guard()
 

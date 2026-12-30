@@ -1507,13 +1507,15 @@ class AIPromptServiceV7:
             f"(EL CASCO COMPLETO: outer & inner backrest, armrests/descansabrazos, upholstered lower base rail/faldón, side panels, headboard/rails if bed) "
             f"AND all upholstered seat/back cushions, following original seams, piping/welting, pleats, and taut folds (NEVER leaving any part of the casco in the old fabric). "
             f"CRITICAL SCALING CONSTRAINT (~97% macro reduction): Because {src_ref} is a close-up swatch photo, scale down this close-up macro zoom dramatically (approx. 97% reduction) "
-            f"to true real-world furniture viewing distance, explicitly retaining crisp micro-thread weave ({f_tex}), tactile yarn depth, and clear pattern/figure legibility without turning into a flat solid color, plastic paint, or oversized macro loops.{protect_tail}"
+            f"to true real-world furniture viewing distance, explicitly retaining crisp micro-thread weave ({f_tex}), tactile yarn depth, and clear pattern/figure legibility without turning into a flat solid color, plastic paint, or oversized macro loops. "
+            "PHOTOREALISTIC DSLR TAILORING: Inherit authentic real-camera upholstery physics — natural 3D weave wrap around curves, crisp stitched seams/piping, organic cushion tension creases, and soft natural studio light falloff across volumes (NEVER 3D render, NEVER CGI, NEVER plastic or flat digital fill). "
+            f"Ignore folded corners, triangular flaps, and macro crease shadows on the swatch photo.{protect_tail}"
         )
 
         dal_txt = (
             f"100% of the upholstered body shell (EL CASCO COMPLETO: backrest, armrests, upholstered base rail/sides) AND all cushions reupholstered uniformly in "
             f"{f_name} ({pattern_dal}colors: {f_color}; 3D weave: {f_tex}; sheen: {f_light}) using {src_ref} as the absolute single visual truth "
-            "with approx. 97% close-up-to-furniture scale calibration, 0% color shift, 0% old-fabric color bleed, and crisp micro-thread/figure definition (never flat solid paint)"
+            "with approx. 97% close-up-to-furniture scale calibration, 0% color shift, 0% old-fabric color bleed, authentic DSLR cushion fold shading & seam piping, and crisp micro-thread/figure definition (never CGI or flat solid paint)"
         )
         return ais_txt, dal_txt
 

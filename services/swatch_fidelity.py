@@ -588,16 +588,23 @@ def analyze_swatch_exact(
 
 
 def format_fabric_fidelity_en(slot_ref: str, fa: Dict[str, Any], label: str = "") -> str:
-    """Construye el bloque compacto de tapicería en inglés fiel a V1: color exacto, escala ~97% en telas lisas e ignora dobleces."""
+    """Construye el bloque compacto de tapicería en inglés estilo V1 mejorado: color real + micro-escala ~97% + física fotográfica DSLR real (sin aspecto CGI/plástico)."""
     f_name = str(fa.get("name") or label or "fabric swatch").strip()
     pal = str(fa.get("palette_summary") or "").strip()
+    vis_col = str(fa.get("vision_color_description") or "").strip()
     f_col = str(fa.get("color_description") or "").strip()
     f_tex = str(fa.get("vision_texture_detail") or fa.get("texture_detail") or "").strip()
     f_pat = str(fa.get("pattern_and_figures") or "").strip()
     has_pat = bool(fa.get("has_visible_pattern"))
     pat_kind = str(fa.get("pattern_kind") or "micro_weave")
 
-    color_clause = f"COLOR: {pal}" if pal else f"COLOR: {f_col or '0% shift'}"
+    if pal and vis_col:
+        color_clause = f"COLOR: {pal} ({vis_col})"
+    elif pal:
+        color_clause = f"COLOR: {pal}"
+    else:
+        color_clause = f"COLOR: {vis_col or f_col or '0% shift'}"
+
     if has_pat and f_pat:
         pattern_clause = (
             f" | LINES/FIGURES: {f_pat}"
@@ -609,7 +616,7 @@ def format_fabric_fidelity_en(slot_ref: str, fa: Dict[str, Any], label: str = ""
         pattern_clause = ""
 
     if has_pat and pat_kind in ("stripes_vertical", "stripes_horizontal", "geometric_figures"):
-        scale_clause = "DO NOT crush or erase the lines/stripes/figures; keep every line & figure crisp at real scale."
+        scale_clause = "DO NOT crush or erase the lines/stripes/figures; wrap crisply along 3D contours."
     elif has_pat:
         scale_clause = "Scale ~90%–94%, crisp weave, no embossed shapes."
     else:
@@ -618,7 +625,8 @@ def format_fabric_fidelity_en(slot_ref: str, fa: Dict[str, Any], label: str = ""
     return (
         f"UPHOLSTERY ({slot_ref} — {f_name}): 100% EL CASCO COMPLETO "
         f"(backrest, armrests, sides, base) & ALL cushions. {color_clause}{pattern_clause}. {scale_clause} "
-        "Ignore folded corners, triangular flaps & shadows. No glare; 0% shift; legs untouched."
+        "DSLR REALISM: 3D weave wrap, seams, real folds (no CGI). "
+        "Ignore folded corners, triangular flaps & shadows; 0% shift; legs untouched."
     )
 
 

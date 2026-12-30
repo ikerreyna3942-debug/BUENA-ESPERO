@@ -139,6 +139,7 @@ def render_prompt_studio_video_360() -> None:
         st.session_state["sku_input_video360"] = ""
         st.session_state["field_tipo_video360"] = ""
         st.session_state["field_medidas_video360"] = ""
+        st.session_state["field_sku_col_z_video360"] = ""
 
     # Permitir clic normal + arrastrar/soltar múltiples fotos sin bloqueo drag-only
     release_drag_only_uploader_guard()

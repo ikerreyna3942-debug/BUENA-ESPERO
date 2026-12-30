@@ -76,7 +76,7 @@ READONLY_DATOS_GENERAL_GVIZ_URL = os.environ.get(
     "READONLY_DATOS_GENERAL_GVIZ_URL",
     f"https://docs.google.com/spreadsheets/d/{LEGACY_BASE_DATOS_GENERALES_ID}/gviz/tq?tqx=out:csv&gid=876651849",
 ).strip()
-SAFE_SKU_EXPORT_FIELDS = ("sku", "nombre", "tipo_mueble", "medidas", "frente", "fondo", "alto", "diametro")
+SAFE_SKU_EXPORT_FIELDS = ("sku", "nombre", "tipo_mueble", "col_z", "medidas", "frente", "fondo", "alto", "diametro")
 BUZON_DRIVE_ID = "1rwRk-bZtb8m4Hso9pCJE1A0_QiS-rqUQ"
 FOTOS_FINAL_DRIVE_ID = "1lfq8VBF1q-Kg9m6_qd2GU5zxwEywYw_B"
 INFO_MIA_DRIVE_ID = "1MJ90Y9Jsjd5jezwLnSUekuR15rcWFYxi"
@@ -3491,6 +3491,7 @@ class SheetsService:
                 piso = str(r[col_pi]).strip() if len(r) > col_pi and r[col_pi] else ""
                 cat = str(r[col_cat]).strip() if len(r) > col_cat and r[col_cat] else ""
                 tipo = str(r[col_tipo]).strip() if len(r) > col_tipo and r[col_tipo] else ""
+                col_z_raw = str(r[25]).strip() if len(r) > 25 and r[25] else tipo
 
                 frente_clean = "" if frente.upper() in _na_vals else frente
                 fondo_clean = "" if fondo.upper() in _na_vals else fondo
@@ -3516,6 +3517,7 @@ class SheetsService:
                     "sku": row_sku,
                     "nombre": nombre,
                     "tipo_mueble": tipo or cat,
+                    "col_z": col_z_raw,
                     "medidas": medidas_str,
                     "frente": frente_clean,
                     "fondo": fondo_clean,
@@ -3766,7 +3768,8 @@ class SheetsService:
                         diam = str(r[5]).strip() if len(r) > 5 and r[5] else ""
                         piso = str(r[6]).strip() if len(r) > 6 and r[6] else ""
                         cat = str(r[15]).strip() if len(r) > 15 and r[15] else ""
-                        tipo = str(r[24]).strip() if len(r) > 24 and r[24] else ""
+                        tipo = str(r[25]).strip() if len(r) > 25 and r[25] else (str(r[24]).strip() if len(r) > 24 and r[24] else "")
+                        col_z_raw = str(r[25]).strip() if len(r) > 25 and r[25] else tipo
 
                         tipo_final = tipo if tipo else cat
 
@@ -3797,6 +3800,7 @@ class SheetsService:
                             "sku": row_sku,
                             "nombre": nombre,
                             "tipo_mueble": tipo_final,
+                            "col_z": col_z_raw,
                             "medidas": medidas_str,
                             "frente": frente_clean,
                             "fondo": fondo_clean,

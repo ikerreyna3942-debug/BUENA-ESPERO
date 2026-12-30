@@ -961,21 +961,21 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     f"Accurately replace BOTH 100% of the fabric upholstery using Image {f_slot['slot_index']} AND 100% of the wooden components using Image {w_slot['slot_index']}."
                 )
                 lock_mat = (
-                    f"Strictly preserve exact 3D shape, contours, seams, cushion folds, proportions, and camera angle ({cam_lock}) of Image 1. "
-                    "Remove harsh studio lighting glare/reflections from wood and fabric. DO NOT include any text, numbers, color names, or color palettes."
+                    f"Preserve exact 3D shape, contours, seams, piping, cushion folds, natural light falloff, proportions & camera ({cam_lock}) of Image 1. "
+                    "Authentic DSLR photo only (never CGI/3D render); zero text or color palettes."
                 )
-                avoid_mat = "generic fabric, solid flat color, loss of weave pattern, suede, velvet, leather, flat wood color, tilted horizon, Dutch angle, crooked legs, oversized macro weave, color shift, altered geometry, shadows, reflections, text, watermarks."
+                avoid_mat = "CGI, 3d render, plastic sheen, flat digital fill, generic fabric, solid flat color, loss of weave, suede, velvet, leather, flat wood, tilted horizon, Dutch angle, oversized weave, color shift, altered geometry, shadows, reflections, text, watermarks."
             elif f_slot:
                 task_txt = (
                     f"Meticulously analyze fabric swatch Image {f_slot['slot_index']} and target furniture Image 1 ({furn_item}). "
                     f"Accurately replace ONLY the fabric upholstery of Image 1 using Image {f_slot['slot_index']}."
                 )
                 lock_mat = (
-                    f"Strictly preserve exact 3D shape, contours, seams, cushion folds, proportions, camera angle ({cam_lock}), "
-                    "and ALL original wooden/metal legs, frames, and bases of Image 1 (100% untouched). "
-                    "Remove studio lighting glare/reflections; DO NOT include any text, numbers, color names, or color palettes."
+                    f"Preserve exact 3D shape, contours, seams, piping, cushion folds, natural light falloff, proportions, camera ({cam_lock}) "
+                    "& ALL original wooden/metal legs/bases of Image 1 (100% untouched). "
+                    "Authentic DSLR photo only (never CGI/3D render); zero text or color palettes."
                 )
-                avoid_mat = "generic fabric, solid flat color, loss of weave pattern, suede, velvet, leather, altered wood/metal legs, tilted horizon, Dutch angle, oversized macro weave, color shift, altered geometry, shadows, reflections, text, watermarks."
+                avoid_mat = "CGI, 3d render, plastic sheen, flat digital fill, generic fabric, solid flat color, loss of weave, suede, velvet, leather, altered wood/metal legs, tilted horizon, Dutch angle, oversized weave, color shift, altered geometry, shadows, reflections, text, watermarks."
             elif w_slot:
                 task_txt = (
                     f"Meticulously analyze wood swatch Image {w_slot['slot_index']} and target furniture Image 1 ({furn_item}). "
@@ -1220,13 +1220,13 @@ class AIPromptServiceV9(AIPromptServiceV8):
                     body = self._compose_nb3_prompt(
                         pack=v_pack,
                         task_line=f'Edit Image 2 ("{v_file}"): replace 100% of its upholstery using the fabric in Image 1 ("{f_slot["filename"]}").',
-                        lock_line='Keep the exact camera angle, silhouette, seams, folds, and wood/metal legs of Image 2.',
+                        lock_line='Keep the exact camera angle, silhouette, seams, piping, natural cushion folds, studio light falloff, and wood/metal legs of Image 2 (authentic DSLR photo, NEVER 3D render/CGI).',
                         camera_line=CAMERA_LEVEL_LINE,
                         fabric_line=fab_line,
                         bg_line=self._short_white_bg_line(True),
                         medidas_texto=medidas_texto,
                         notas_usuario=notas_clean,
-                        avoid_line="tilted horizon, Dutch angle, oversized weave, flat solid color, color shift, altered geometry, wrong angle, shadows, reflections, text, watermarks.",
+                        avoid_line="3d render look, CGI look, plastic sheen, flat digital fill, tilted horizon, Dutch angle, oversized weave, flat solid color, color shift, altered geometry, wrong angle, shadows, reflections, text, watermarks.",
                         out_fname=out_fn,
                     )
                 else:
