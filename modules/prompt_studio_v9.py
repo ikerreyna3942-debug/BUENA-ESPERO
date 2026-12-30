@@ -1636,7 +1636,7 @@ def _prepare_v9_zip_ref_entry(pack_entry: Dict[str, Any]) -> Tuple[str, bytes]:
     role = str(pack_entry.get("role") or "")
     if not raw:
         return fname, b""
-    if role in ("v9_scale_canvas", "v9_calibrated_swatch"):
+    if role in ("fabric_swatch", "fabric_scale_sheet", "v9_scale_canvas", "v9_calibrated_swatch"):
         return fname, raw
 
     prep_bytes, mime = prepare_exact_copy_image_bytes(raw)
@@ -2231,6 +2231,8 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         fabric_name=copied_fabric_file or fabric_name,
                         notas_ia=notas_ia,
                         custom_notes=notas_clean,
+                        tipo_mueble=tipo,
+                        medidas_texto=medidas_final,
                     )
                     resolved_tipo_34 = resolve_v8_furniture_type_hint(
                         tipo_mueble=tipo,
@@ -2254,6 +2256,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         tipo_mueble=resolved_tipo_34,
                         medidas_texto=medidas_final,
                         custom_notes=notas_clean,
+                        fabric_analysis=t_ana,
                     )
                     prev_main = st.session_state.get("v9_last_main_prompt") or {}
                     prev_main_txt = (
@@ -2508,6 +2511,8 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         notas_ia=notas_ia,
                         skip_furniture=skip_f,
                         custom_notes=notas_clean,
+                        tipo_mueble=eff_tipo,
+                        medidas_texto=medidas_final,
                     )
                     if hd_swatch_hint:
                         f_ana["is_material_swatch"] = True
@@ -2546,6 +2551,7 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                         medidas_texto=medidas_final,
                         is_hd_swatch=bool(hd_swatch_hint),
                         custom_notes=notas_clean,
+                        fabric_analysis=t_ana,
                     )
 
                     res = ai_prompt_service_v9.build_prompts(
@@ -2713,17 +2719,23 @@ div[data-testid="stFileUploaderDropzoneInstructions"] {
                     st.session_state["_pending_active_app"] = "🚀 Alta de Fotos"
                     st.rerun()
 
-            copy_photos_v9: List[Tuple[str, bytes]] = []
-            for _nm, _raw in zip(m_names, m_bytes):
-                copy_photos_v9.append((_nm, _raw))
-            if fabric_bytes:
-                copy_photos_v9.append((fabric_name or "Tela.jpg", fabric_bytes))
-            if wood_bytes:
-                copy_photos_v9.append((wood_name or "Madera.jpg", wood_bytes))
-            for _vn, _vb in batch_views_files:
-                copy_photos_v9.append((_vn, _vb))
-            for _rn, _rb in zip(ref_names, ref_bytes):
-                copy_photos_v9.append((f"Ejemplo_{_rn}", _rb))
+            raw_ref_imgs = res.get("ref_images") or []
+            if raw_ref_imgs:
+                copy_photos_v9: List[Tuple[str, bytes]] = [
+                    (str(_nm), _raw) for _nm, _raw in raw_ref_imgs if _raw
+                ]
+            else:
+                copy_photos_v9 = []
+                for _nm, _raw in zip(m_names, m_bytes):
+                    copy_photos_v9.append((_nm, _raw))
+                if fabric_bytes:
+                    copy_photos_v9.append((fabric_name or "Tela.jpg", fabric_bytes))
+                if wood_bytes:
+                    copy_photos_v9.append((wood_name or "Madera.jpg", wood_bytes))
+                for _vn, _vb in batch_views_files:
+                    copy_photos_v9.append((_vn, _vb))
+                for _rn, _rb in zip(ref_names, ref_bytes):
+                    copy_photos_v9.append((f"Ejemplo_{_rn}", _rb))
 
             if len(items) > 1:
                 tabs = st.tabs([f"{i['icon']} {i['short_name']}" for i in items])

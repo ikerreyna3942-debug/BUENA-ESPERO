@@ -61,12 +61,19 @@ class TestV9(unittest.TestCase):
         self.assertIn("ai_prompt_service_v9", v9_src)
         self.assertNotIn("ai_prompt_service_v8 =", v9_src)
 
-    def test_v1_style_fabric_pack_no_mosaic(self):
+    def test_v9_three_role_fabric_pack_and_dummy_fallback(self):
+        import io
+        from PIL import Image
+
         svc = AIPromptServiceV9()
+        self.assertFalse(getattr(svc, "_use_v8_fabric_conditioning_canvas", True))
+        self.assertTrue(getattr(svc, "_use_v9_fabric_scale_sheet", False))
+
+        # 1) Bytes dummy no decodificables -> degrada limpiamente a 2 slots sin fallar
         raw_furn = b"FURN_BYTES_123"
         raw_fab = b"RAW_FABRIC_SWATCH_ORIGINAL"
         self.assertEqual(svc.build_calibrated_swatch_preview_bytes(raw_fab), raw_fab)
-        pack = svc.build_v8_reference_pack(
+        pack_fb = svc.build_v8_reference_pack(
             mode="material",
             material_mode="fabric_only",
             furniture_name="SOFA MILAN",
@@ -76,11 +83,36 @@ class TestV9(unittest.TestCase):
             fabric_filename="lino_arena.jpg",
             fabric_bytes=raw_fab,
         )
-        self.assertEqual(len(pack), 2)
-        self.assertEqual(pack[0]["bytes"], raw_furn)
-        self.assertEqual(pack[1]["bytes"], raw_fab)
-        self.assertEqual(pack[1]["role"], "fabric_swatch")
-        self.assertNotIn("LIENZO_ESCALA", pack[1]["filename"])
+        self.assertEqual(len(pack_fb), 2)
+        self.assertEqual(pack_fb[0]["bytes"], raw_furn)
+        self.assertEqual(pack_fb[1]["bytes"], raw_fab)
+        self.assertEqual(pack_fb[1]["role"], "fabric_swatch")
+        self.assertNotIn("LIENZO_ESCALA", pack_fb[1]["filename"])
+
+        # 2) PNG real -> arquitectura V9 de 3 roles: Image 1 mueble, Image 2 swatch limpio, Image 3 hoja mosaico seamless
+        buf_f = io.BytesIO()
+        Image.new("RGB", (200, 200), (204, 198, 190)).save(buf_f, format="PNG")
+        real_fab = buf_f.getvalue()
+        pack_3 = svc.build_v8_reference_pack(
+            mode="material",
+            material_mode="fabric_only",
+            furniture_name="SOFA MILAN",
+            furniture_filenames=["sofa_milan.jpg"],
+            furniture_bytes_list=[raw_furn],
+            fabric_label="Lino Arena",
+            fabric_filename="lino_arena.jpg",
+            fabric_bytes=real_fab,
+            tipo_mueble="SOFA",
+            medidas_texto="220 x 95 x 82 cm",
+        )
+        self.assertEqual(len(pack_3), 3)
+        self.assertEqual([p["role"] for p in pack_3], ["primary_furniture", "fabric_swatch", "fabric_scale_sheet"])
+        self.assertTrue(pack_3[1]["filename"].endswith("_SWATCH_LIMPIO.png"))
+        self.assertTrue(pack_3[2]["filename"].endswith("_MOSAICO_ESCALA.png"))
+        self.assertNotIn("LIENZO_ESCALA", pack_3[2]["filename"])
+        self.assertGreaterEqual(pack_3[2]["grid_n"], 6)
+        self.assertLessEqual(pack_3[2]["delta_e_lab"], 1.5)
+        self.assertLessEqual(pack_3[2]["seam_ratio"], 1.35)
 
     def test_concise_nb3_prompts_all_modes(self):
         svc = AIPromptServiceV9()
@@ -845,6 +877,315 @@ class TestSwatchFidelityV9(unittest.TestCase):
         p_v7 = r_v7["items"][0]["google_ai_studio"]
         self.assertIn("PHOTOREALISTIC DSLR TAILORING", p_v7)
         self.assertIn("NEVER CGI", p_v7)
+
+
+class TestFabricScaleSheetAndIterativeNB3V9(unittest.TestCase):
+    @staticmethod
+    def _make_framed_organic_swatch_png() -> bytes:
+        import io
+        import numpy as np
+        from PIL import Image, ImageFilter
+
+        rng = np.random.default_rng(42)
+        h, w = 360, 320
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        # Trama orgánica suave (bouclé/jacquard) con gradiente lento de iluminación + bordes oscuros de captura
+        wave = (
+            12.0 * np.sin(xx / 4.2 + 0.8 * np.sin(yy / 7.5))
+            + 10.0 * np.cos(yy / 4.8 + 0.6 * np.cos(xx / 6.0))
+        )
+        grad = 14.0 * ((yy / float(h)) - 0.5)
+        base = np.zeros((h, w, 3), dtype=np.float32)
+        base[:, :, 0] = 204.0 + wave + grad + rng.normal(0.0, 2.0, size=(h, w))
+        base[:, :, 1] = 200.0 + wave + grad + rng.normal(0.0, 2.0, size=(h, w))
+        base[:, :, 2] = 196.0 + wave + grad + rng.normal(0.0, 2.0, size=(h, w))
+        im = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), mode="RGB").filter(ImageFilter.GaussianBlur(radius=1.1))
+        arr = np.asarray(im, dtype=np.uint8).copy()
+        # Marco oscuro izquierdo (24 px) y barra oscura + scrollbar derecho (40 px)
+        arr[:, :24, :] = [28, 28, 30]
+        arr[:, -40:, :] = [26, 26, 28]
+        arr[60:140, -14:-8, :] = [64, 64, 68]
+        buf = io.BytesIO()
+        Image.fromarray(arr, mode="RGB").save(buf, format="PNG")
+        return buf.getvalue()
+
+    @staticmethod
+    def _make_furniture_png(bg=(255, 255, 255)) -> bytes:
+        import io
+        from PIL import Image, ImageDraw
+
+        im = Image.new("RGB", (320, 320), bg)
+        dr = ImageDraw.Draw(im)
+        dr.rounded_rectangle((40, 80, 280, 220), radius=14, fill=(135, 118, 102))
+        dr.rectangle((65, 220, 82, 275), fill=(78, 52, 34))
+        dr.rectangle((238, 220, 255, 275), fill=(78, 52, 34))
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return buf.getvalue()
+
+    def test_fabric_scale_sheet_v9_border_strip_color_fidelity_seam_and_adaptive_grid(self):
+        import io
+        from PIL import Image
+        from services.fabric_scale_sheet_v9 import (
+            build_fabric_scale_sheet_v9,
+            clear_fabric_scale_sheet_cache,
+            fabric_scale_sheet_cache_stats,
+            strip_non_fabric_borders,
+        )
+
+        clear_fabric_scale_sheet_cache()
+        raw_swatch = self._make_framed_organic_swatch_png()
+        with Image.open(io.BytesIO(raw_swatch)) as orig_im:
+            stripped = strip_non_fabric_borders(orig_im)
+            self.assertLess(stripped.width, orig_im.width - 40)
+            self.assertGreaterEqual(stripped.width, orig_im.width * 0.5)
+
+        art_chair = build_fabric_scale_sheet_v9(
+            raw_swatch,
+            sample_name="Boucle Organico.png",
+            furniture_type="silla",
+            pattern_kind="organic_textured_weave",
+        )
+        art_sofa = build_fabric_scale_sheet_v9(
+            raw_swatch,
+            sample_name="Boucle Organico.png",
+            furniture_type="sofa",
+            pattern_kind="organic_textured_weave",
+        )
+        art_stripe = build_fabric_scale_sheet_v9(
+            raw_swatch,
+            sample_name="Rayas.png",
+            furniture_type="sofa",
+            pattern_kind="stripes_vertical",
+        )
+        self.assertIsNotNone(art_chair)
+        self.assertIsNotNone(art_sofa)
+        self.assertIsNotNone(art_stripe)
+        self.assertLess(art_chair.grid_n, art_sofa.grid_n)
+        self.assertGreater(art_sofa.row_shift, 0)
+        self.assertEqual(art_stripe.row_shift, 0)
+        for art in (art_chair, art_sofa, art_stripe):
+            self.assertLess(art.delta_e_lab, 2.0)
+            self.assertLessEqual(art.seam_ratio, 1.35)
+            with Image.open(io.BytesIO(art.scale_sheet_png)) as sh_im:
+                self.assertEqual(sh_im.size, (1024, 1024))
+                self.assertEqual(sh_im.format, "PNG")
+        n_entries, n_bytes = fabric_scale_sheet_cache_stats()
+        self.assertEqual(n_entries, 3)
+        self.assertLess(n_bytes, 12 * 1024 * 1024)
+
+    def test_organic_textured_weave_classification_and_scale_sheet_prompt_block(self):
+        from services.swatch_fidelity import analyze_swatch_exact, format_fabric_fidelity_en
+
+        raw_swatch = self._make_framed_organic_swatch_png()
+        sw = analyze_swatch_exact(raw_swatch, material_type="fabric", sample_name="Boucle Arena")
+        self.assertEqual(sw["pattern_kind"], "organic_textured_weave")
+        self.assertTrue(sw["has_visible_pattern"])
+        self.assertGreaterEqual(sw["metrics"]["mid_band_std"], 2.2)
+
+        sw["upholstered_zones"] = ["outer backrest", "rolled arms", "seat cushions", "base skirt"]
+        sw["protected_zones"] = ["tapered parota wood legs"]
+        sw["dynamic_pair_directive"] = "Wrap organic weave tightly around curved arms without flattening crevices."
+        block = format_fabric_fidelity_en(
+            'Image 2 "Boucle_SWATCH_LIMPIO.png"',
+            sw,
+            "Boucle Arena",
+            scale_sheet_ref='Image 3 (13x13 sheet)',
+        )
+        self.assertIn("Image 3 (13x13 sheet)", block)
+        self.assertIn("NEVER background", block)
+        self.assertIn("97%", block)
+        self.assertIn("tapered parota wood legs", block)
+        self.assertIn("Wrap organic weave tightly", block)
+        self.assertNotIn("no invented relief/squiggles", block)
+
+    def test_iterative_pair_vision_dynamic_prompt_and_nb3_v1beta_interactions_and_refine(self):
+        import base64
+        import json
+        from unittest.mock import patch
+        from services import gemini_runtime
+
+        # 1) VISION_MODELS sin modelos deprecados gemini-2.5-* y build_genai_client con v1beta + 300s
+        self.assertTrue(all("gemini-2.5" not in m[0] for m in gemini_runtime.VISION_MODELS))
+        self.assertEqual(gemini_runtime.IMAGE_GEN_TIMEOUT_MS, 300_000)
+
+        captured_opts = []
+
+        class _FakeGenAIClient:
+            def __init__(self, api_key=None, http_options=None):
+                captured_opts.append((api_key, http_options))
+
+        gemini_runtime.reset_runtime_state()
+        try:
+            with patch("google.genai.Client", _FakeGenAIClient):
+                cli = gemini_runtime.build_genai_client("fake_key_nb3", timeout_ms=300_000, api_version="v1beta")
+            self.assertIsNotNone(cli)
+            self.assertEqual(len(captured_opts), 1)
+            _, h_opts = captured_opts[0]
+            self.assertEqual(getattr(h_opts, "timeout", None), 300_000)
+            self.assertEqual(getattr(h_opts, "api_version", None), "v1beta")
+        finally:
+            gemini_runtime.reset_runtime_state()
+
+        # 2) Flujo iterativo: analyze_all_parallel -> analyze_furniture_fabric_pair_v9 -> build_prompts dinámico
+        svc = AIPromptServiceV9()
+        furn_png = self._make_furniture_png()
+        fab_png = self._make_framed_organic_swatch_png()
+
+        vision_calls = []
+        plan_json = json.dumps({
+            "furniture_item": "curved 3-seater sofa",
+            "camera_angle": "eye-level 3/4 view facing right",
+            "estimated_width_cm": 225.0,
+            "estimated_distance_m": 3.0,
+            "swatch_fov_cm": 13.0,
+            "swatch_is_soft_focus": True,
+            "fabric_commercial_name": "Organic Ivory Boucle",
+            "fabric_color_nuance": "warm alabaster greige undertone",
+            "fabric_weave_structure": "interlaced soft-sculpted boucle weave",
+            "upholstered_zones": ["curved backrest", "seat cushions", "side panels", "lower apron"],
+            "protected_zones": ["dark walnut tapered legs"],
+            "tailoring_cues": "French seam piping along cushion borders",
+            "dynamic_nb3_upholstery_directive": "Match organic boucle micro-loops from Image 3 across curved backrest and seat seams.",
+        })
+
+        class _FakeResp:
+            def __init__(self, text):
+                self.text = text
+
+        def _fake_call_gemini(client, contents, config=None, api_key=None):
+            vision_calls.append(contents)
+            return _FakeResp(plan_json)
+
+        with patch.object(svc, "get_api_key", return_value="fake_key_nb3"), \
+             patch.object(svc, "get_client", return_value=object()), \
+             patch.object(svc, "_call_gemini", side_effect=_fake_call_gemini):
+            f_ana, w_ana, t_ana = svc.analyze_all_parallel(
+                furniture_bytes=[furn_png],
+                fabric_bytes=fab_png,
+                fabric_name="Boucle_Organico.png",
+                tipo_mueble="SOFA",
+                medidas_texto="225 x 95 x 82 cm",
+                api_key="fake_key_nb3",
+            )
+
+        self.assertEqual(len(vision_calls), 1)
+        self.assertEqual(len(vision_calls[0]), 3)  # [joint_prompt, furn_pil, clean_swatch_pil]
+        self.assertIsNone(w_ana)
+        self.assertTrue(t_ana["used_pair_vision"])
+        self.assertEqual(t_ana["swatch_fov_cm"], 13.0)
+        self.assertEqual(f_ana["furniture_item"], "curved 3-seater sofa")
+        self.assertIn("dark walnut tapered legs", t_ana["protected_zones"])
+
+        res_p = svc.build_prompts(
+            mode="material",
+            material_mode="fabric_only",
+            furniture_name="SOFA MILAN",
+            furniture_analysis=f_ana,
+            fabric_analysis=t_ana,
+            furniture_filenames=["sofa_milan.png"],
+            furniture_bytes_list=[furn_png],
+            fabric_label="Boucle Organico",
+            fabric_filename="Boucle_Organico.png",
+            fabric_bytes=fab_png,
+            tipo_mueble="SOFA",
+            medidas_texto="225 x 95 x 82 cm",
+        )
+        p_txt = res_p["items"][0]["google_ai_studio"]
+        self.assertLess(len(p_txt), 2800)
+        self.assertIn("MOSAICO_ESCALA.png", p_txt)
+        self.assertIn("SWATCH_LIMPIO.png", p_txt)
+        self.assertIn("Match organic boucle micro-loops", p_txt)
+        self.assertNotIn("LIENZO_ESCALA", p_txt)
+
+        # 3) generate_catalog_photo: Interactions API v1beta + 3 imágenes + sin max_output_tokens + 1 refinamiento tras auditoría fallida
+        interaction_calls = []
+        out_b64 = base64.b64encode(self._make_furniture_png((255, 255, 255))).decode("ascii")
+
+        class _FakeInteractions:
+            def create(self, **kwargs):
+                interaction_calls.append(kwargs)
+                return types.SimpleNamespace(output_image=types.SimpleNamespace(data=out_b64))
+
+        class _FakeNB3Client:
+            interactions = _FakeInteractions()
+
+        audit_fail = {
+            "audited": True,
+            "passed": False,
+            "scale_accurate": False,
+            "color_accurate": True,
+            "full_casco_covered": True,
+            "protected_parts_intact": True,
+            "photorealism_ok": True,
+            "correction_instruction": "Reduce weave scale on seat cushions to match Image 3 density.",
+        }
+
+        with patch.object(svc, "get_api_key", return_value="fake_key_nb3"), \
+             patch.object(svc, "get_nb3_client", return_value=_FakeNB3Client()), \
+             patch.object(svc, "audit_reupholstered_result_v9", return_value=audit_fail):
+            fmt, err = svc.generate_catalog_photo(
+                prompt_text=p_txt,
+                primary_bytes=furn_png,
+                fabric_bytes=fab_png,
+                furniture_type="SOFA",
+                fabric_analysis=t_ana,
+                pure_white_border=True,
+                verify_and_refine=True,
+            )
+
+        self.assertIsNone(err)
+        self.assertIsNotNone(fmt)
+        self.assertEqual((fmt["width"], fmt["height"]), (2054, 2054))
+        self.assertTrue(fmt["refined"])
+        self.assertEqual(len(interaction_calls), 2)  # 1 inicial + máx. 1 refinamiento
+        c0, c1 = interaction_calls
+        self.assertEqual(c0["model"], NANO_BANANA_3_MODEL)
+        self.assertNotIn("max_output_tokens", c0)
+        self.assertNotIn("max_output_tokens", c0.get("generation_config", {}))
+        self.assertIn(c0["generation_config"]["thinking_level"], ("minimal", "medium", "high"))
+        self.assertEqual(c0["response_format"]["mime_type"], "image/png")
+        self.assertEqual(c0["response_format"]["background"], "opaque")
+        img_blocks = [b for b in c0["input"] if b.get("type") == "image"]
+        self.assertEqual(len(img_blocks), 3)  # mueble + swatch limpio + hoja mosaico seamless
+        txt_block_1 = [b for b in c1["input"] if b.get("type") == "text"][0]["text"]
+        self.assertIn("TARGETED VISUAL CORRECTION", txt_block_1)
+        self.assertIn("Reduce weave scale on seat cushions", txt_block_1)
+
+        # 4) Fallback limpio a models.generate_content si interactions falla (sin max_output_tokens)
+        gc_calls = []
+
+        class _BrokenInteractions:
+            def create(self, **kwargs):
+                raise RuntimeError("interactions endpoint unavailable")
+
+        class _FakeModels:
+            def generate_content(self, **kwargs):
+                gc_calls.append(kwargs)
+                part = types.SimpleNamespace(inline_data=types.SimpleNamespace(data=out_b64))
+                cand = types.SimpleNamespace(content=types.SimpleNamespace(parts=[part]))
+                return types.SimpleNamespace(candidates=[cand])
+
+        class _FallbackClient:
+            interactions = _BrokenInteractions()
+            models = _FakeModels()
+
+        with patch.object(svc, "get_api_key", return_value="fake_key_nb3"), \
+             patch.object(svc, "get_nb3_client", return_value=_FallbackClient()):
+            fmt_fb, err_fb = svc.generate_catalog_photo(
+                prompt_text=p_txt,
+                primary_bytes=furn_png,
+                fabric_bytes=fab_png,
+                furniture_type="SOFA",
+                pure_white_border=True,
+                verify_and_refine=False,
+            )
+
+        self.assertIsNone(err_fb)
+        self.assertIsNotNone(fmt_fb)
+        self.assertEqual(len(gc_calls), 1)
+        self.assertEqual(len(gc_calls[0]["contents"]), 4)  # prompt + 3 imágenes
+        self.assertIsNone(getattr(gc_calls[0]["config"], "max_output_tokens", None))
 
 
 

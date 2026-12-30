@@ -159,7 +159,7 @@ def _patch_flatness_penalty(im: Image.Image) -> Tuple[float, float]:
 
 
 def _crop_swatch_rgb(sample_bytes: bytes) -> Optional[Image.Image]:
-    """Recorta una zona plana y representativa de la muestra (evita solapas/dobleces triangulares y marcas de agua)."""
+    """Recorta una zona plana y representativa de la muestra (evita marcos de captura, solapas/dobleces triangulares y marcas de agua)."""
     if not sample_bytes or len(sample_bytes) < 32:
         return None
     try:
@@ -167,6 +167,20 @@ def _crop_swatch_rgb(sample_bytes: bytes) -> Optional[Image.Image]:
         im = ImageOps.exif_transpose(im).convert("RGB")
     except Exception:
         return None
+
+    # 0. Quitar marcos oscuros/scrollbars/bordes quemados de capturas antes de medir color y patrón
+    roi_source = bytes(sample_bytes)
+    try:
+        from services.fabric_scale_sheet_v9 import strip_non_fabric_borders
+
+        stripped = strip_non_fabric_borders(im)
+        if stripped.size != im.size:
+            im = stripped
+            buf = io.BytesIO()
+            im.save(buf, format="PNG", compress_level=1)
+            roi_source = buf.getvalue()
+    except Exception:
+        pass
 
     w, h = im.size
     if w < 48 or h < 48:
@@ -178,7 +192,7 @@ def _crop_swatch_rgb(sample_bytes: bytes) -> Optional[Image.Image]:
     try:
         from services.fabric_composer_v8 import extract_clean_swatch_roi_v8
 
-        roi = extract_clean_swatch_roi_v8(bytes(sample_bytes))
+        roi = extract_clean_swatch_roi_v8(roi_source)
         if roi is not None:
             if getattr(roi, "crop", None) is not None:
                 candidates.append(roi.crop.convert("RGB"))
@@ -293,6 +307,7 @@ def _analyze_structure_metrics(arr_rgb: np.ndarray) -> Dict[str, float]:
             "global_std": 0.0,
             "p95_p05": 0.0,
             "local_energy": 0.0,
+            "mid_band_std": 0.0,
         }
 
     dx = np.abs(np.diff(gray, axis=1))
@@ -314,6 +329,14 @@ def _analyze_structure_metrics(arr_rgb: np.ndarray) -> Dict[str, float]:
     )
     macro_std = float(np.std(small))
 
+    # Energía pasa-banda media (blur σ2 - blur σ8): relieve orgánico/jacquard real vs. micro-trama lisa
+    try:
+        from services.fabric_scale_sheet_v9 import gaussian_blur_float
+
+        mid_band_std = float(np.std(gaussian_blur_float(gray, 2.0) - gaussian_blur_float(gray, 8.0)))
+    except Exception:
+        mid_band_std = 0.0
+
     return {
         "gx": round(gx, 2),
         "gy": round(gy, 2),
@@ -324,6 +347,7 @@ def _analyze_structure_metrics(arr_rgb: np.ndarray) -> Dict[str, float]:
         "macro_std": round(macro_std, 2),
         "p95_p05": round(p95_p05, 2),
         "local_energy": round(gx + gy, 2),
+        "mid_band_std": round(mid_band_std, 3),
     }
 
 
@@ -492,15 +516,17 @@ def analyze_swatch_exact(
     # --- TELA / TAPICERÍA ---
     gx, gy = metrics["gx"], metrics["gy"]
     row_std, col_std = metrics["row_std"], metrics["col_std"]
+    global_std = metrics["global_std"]
     macro_std = metrics["macro_std"]
     p_span = metrics["p95_p05"]
     local_e = metrics["local_energy"]
+    mid_band_std = float(metrics.get("mid_band_std", 0.0))
 
     kw_stripe = any(k in name_low for k in _FABRIC_STRIPE_KEYWORDS)
     kw_geom = any(k in name_low for k in _FABRIC_GEOM_KEYWORDS)
     has_chroma_contrast = max_chroma_dist >= 14.0
 
-    # Clasificar líneas/rayas vs figuras geométricas/jacquard vs relieve multitono real vs micro-tejido liso
+    # Clasificar líneas/rayas vs figuras geométricas/jacquard vs relieve multitono real vs trama orgánica vs micro-tejido liso
     if (col_std >= 11.0 and col_std > row_std * 1.55) or (kw_stripe and col_std >= row_std):
         pattern_kind = "stripes_vertical"
         has_visible_pattern = True
@@ -548,6 +574,11 @@ def analyze_swatch_exact(
         tex_desc = (
             "multi-tone woven upholstery matching the exact yarn color mix and weave scale of the swatch"
         )
+    elif mid_band_std >= 2.2 and p_span >= 18.0 and global_std >= 5.5:
+        pattern_kind = "organic_textured_weave"
+        has_visible_pattern = True
+        pat_desc = "organic interlaced weave relief & tonal variation at true furniture scale (never flat paint)"
+        tex_desc = "organic jacquard/bouclé upholstery weave with soft sculpted relief"
     else:
         pattern_kind = "micro_weave"
         has_visible_pattern = False
@@ -562,6 +593,28 @@ def analyze_swatch_exact(
         palette_hex = [mean_hex]
         color_desc = (
             f"uniform exact color {mean_hex} ({mean_name}) — STRICT 0% color/hue/brightness shift, no mottling"
+        )
+    elif pattern_kind == "organic_textured_weave" and max_chroma_dist < 10.0:
+        if p_span >= 22.0 and len(bands) >= 2:
+            lightest = max(bands, key=lambda b: b["luma"])
+            darkest = min(bands, key=lambda b: b["luma"])
+            compact_hex: List[str] = []
+            for hx in (mean_hex, lightest["hex"], darkest["hex"]):
+                if hx and hx not in compact_hex:
+                    compact_hex.append(hx)
+            palette_hex = compact_hex
+            if len(compact_hex) >= 2:
+                palette_summary = (
+                    f"{mean_hex} ({mean_name}; woven highs {lightest['hex']} / valleys {darkest['hex']})"
+                )
+            else:
+                palette_summary = f"{mean_hex} ({mean_name})"
+        else:
+            palette_hex = [mean_hex]
+            palette_summary = f"{mean_hex} ({mean_name})"
+        color_desc = (
+            f"exact real fabric color palette centered at {mean_hex} ({mean_name}): "
+            f"{palette_summary} (STRICT 0% color/hue/brightness shift — match exact swatch RGB/HEX)"
         )
     else:
         color_desc = (
@@ -587,8 +640,13 @@ def analyze_swatch_exact(
     }
 
 
-def format_fabric_fidelity_en(slot_ref: str, fa: Dict[str, Any], label: str = "") -> str:
-    """Construye el bloque compacto de tapicería en inglés estilo V1 mejorado: color real + micro-escala ~97% + física fotográfica DSLR real (sin aspecto CGI/plástico)."""
+def format_fabric_fidelity_en(
+    slot_ref: str,
+    fa: Dict[str, Any],
+    label: str = "",
+    scale_sheet_ref: str = "",
+) -> str:
+    """Construye el bloque compacto de tapicería en inglés estilo V1 mejorado: color real + escala física real (con hoja mosaico opcional) + física DSLR real."""
     f_name = str(fa.get("name") or label or "fabric swatch").strip()
     pal = str(fa.get("palette_summary") or "").strip()
     vis_col = str(fa.get("vision_color_description") or "").strip()
@@ -597,6 +655,7 @@ def format_fabric_fidelity_en(slot_ref: str, fa: Dict[str, Any], label: str = ""
     f_pat = str(fa.get("pattern_and_figures") or "").strip()
     has_pat = bool(fa.get("has_visible_pattern"))
     pat_kind = str(fa.get("pattern_kind") or "micro_weave")
+    scale_ref = str(scale_sheet_ref or "").strip()
 
     if pal and vis_col:
         color_clause = f"COLOR: {pal} ({vis_col})"
@@ -615,16 +674,55 @@ def format_fabric_fidelity_en(slot_ref: str, fa: Dict[str, Any], label: str = ""
     else:
         pattern_clause = ""
 
-    if has_pat and pat_kind in ("stripes_vertical", "stripes_horizontal", "geometric_figures"):
-        scale_clause = "DO NOT crush or erase the lines/stripes/figures; wrap crisply along 3D contours."
-    elif has_pat:
-        scale_clause = "Scale ~90%–94%, crisp weave, no embossed shapes."
+    if scale_ref:
+        # Extraer etiqueta corta ("Image 3") para evitar repetir el nombre completo 3 veces
+        short_sref = re.split(r'["(]', scale_ref, maxsplit=1)[0].strip() or "scale sheet"
+        if has_pat and pat_kind in ("stripes_vertical", "stripes_horizontal", "geometric_figures"):
+            scale_clause = (
+                f"SCALE ({short_sref}): real-furniture repeat (NEVER background); "
+                "DO NOT crush or erase the lines/stripes/figures; wrap crisply along 3D contours."
+            )
+        elif pat_kind == "organic_textured_weave":
+            scale_clause = (
+                f"SCALE ({short_sref}): ~97% macro reduction (NEVER background), "
+                "preserve organic weave relief, never flat paint."
+            )
+        elif has_pat:
+            scale_clause = (
+                f"SCALE ({short_sref}): ~97% macro reduction (NEVER background), crisp weave, no embossed shapes."
+            )
+        else:
+            scale_clause = (
+                f"SCALE ({short_sref}): ~97% macro reduction (NEVER background; no oversized weave, no invented relief/squiggles, no flat paint)."
+            )
+        header_ref = f"{slot_ref} + {scale_ref} — {f_name}"
     else:
-        scale_clause = "Scale ~97% (no oversized weave, no invented relief/squiggles, no flat paint)."
+        if has_pat and pat_kind in ("stripes_vertical", "stripes_horizontal", "geometric_figures"):
+            scale_clause = "DO NOT crush or erase the lines/stripes/figures; wrap crisply along 3D contours."
+        elif pat_kind == "organic_textured_weave":
+            scale_clause = "Scale ~95%–97% to furniture distance, preserve interlaced weave relief (never giant macro, never flat paint)."
+        elif has_pat:
+            scale_clause = "Scale ~90%–94%, crisp weave, no embossed shapes."
+        else:
+            scale_clause = "Scale ~97% (no oversized weave, no invented relief/squiggles, no flat paint)."
+        header_ref = f"{slot_ref} — {f_name}"
+
+    dyn_parts: List[str] = []
+    up_zones = [str(z).strip() for z in (fa.get("upholstered_zones") or []) if str(z or "").strip()]
+    prot_zones = [str(z).strip() for z in (fa.get("protected_zones") or []) if str(z or "").strip()]
+    if up_zones:
+        dyn_parts.append("ZONES: " + ", ".join(up_zones[:5])[:80])
+    if prot_zones:
+        dyn_parts.append("KEEP: " + ", ".join(prot_zones[:4])[:70])
+    dyn_dir = str(fa.get("dynamic_pair_directive") or "").strip()
+    if dyn_dir:
+        dyn_parts.append(dyn_dir[:200])
+    dyn_clause = (" " + " | ".join(dyn_parts) + ".") if dyn_parts else ""
 
     return (
-        f"UPHOLSTERY ({slot_ref} — {f_name}): 100% EL CASCO COMPLETO "
-        f"(backrest, armrests, sides, base) & ALL cushions. {color_clause}{pattern_clause}. {scale_clause} "
+        f"UPHOLSTERY ({header_ref}): 100% EL CASCO COMPLETO "
+        f"(backrest, armrests, sides, base) & ALL cushions. {color_clause}{pattern_clause}. {scale_clause}"
+        f"{dyn_clause} "
         "DSLR REALISM: 3D weave wrap, seams, real folds (no CGI). "
         "Ignore folded corners, triangular flaps & shadows; 0% shift; legs untouched."
     )

@@ -20,16 +20,15 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 VISION_MODELS: List[Tuple[str, Optional[str]]] = [
+    ("gemini-helium", "LOW"),
     ("gemini-3.5-flash-lite", "MINIMAL"),
-    ("gemini-3.5-flash", "MINIMAL"),
-    ("gemini-3.6-flash", "MINIMAL"),
-    ("gemini-3.8-flash", "LOW"),
+    ("gemini-4-neon", "LOW"),
     ("gemini-3.1-flash-lite", "MINIMAL"),
-    ("gemini-2.5-flash", None),
 ]
 
 # La API de Gemini exige un deadline mínimo de 10 s (10000 ms) en X-Server-Timeout.
 DEFAULT_TIMEOUT_MS = 10_000
+IMAGE_GEN_TIMEOUT_MS = 300_000
 MAX_WALL_SECONDS = 20.0
 TRANSIENT_COOLDOWN_SECONDS = 60.0
 NOT_FOUND_COOLDOWN_SECONDS = 600.0
@@ -37,7 +36,7 @@ NOT_FOUND_COOLDOWN_SECONDS = 600.0
 _LOCK = threading.Lock()
 _META_LOCK = threading.Lock()
 _THREAD_VISION_META = threading.local()
-_CLIENTS: Dict[Tuple[str, int], Any] = {}
+_CLIENTS: Dict[Tuple[str, int, str], Any] = {}
 _PREFERRED_MODEL: Optional[str] = None
 _MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
 _REJECTED_KEYS: set[str] = set()
@@ -163,13 +162,18 @@ def _is_transient_error(err: Exception) -> bool:
     )
 
 
-def build_genai_client(api_key: str, timeout_ms: int = DEFAULT_TIMEOUT_MS) -> Any:
-    """Crea y cachea un cliente google-genai con timeout explícito (>= 10 s) y sin reintentos largos."""
+def build_genai_client(
+    api_key: str,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+    api_version: Optional[str] = None,
+) -> Any:
+    """Crea y cachea un cliente google-genai con timeout explícito (>= 10 s), api_version opcional y sin reintentos largos."""
     key = (api_key or "").strip()
     if not key:
         return None
     eff_timeout = max(10_000, int(timeout_ms))
-    cache_key = (key, eff_timeout)
+    eff_ver = (api_version or "").strip()
+    cache_key = (key, eff_timeout, eff_ver)
     with _LOCK:
         cached = _CLIENTS.get(cache_key)
     if cached is not None:
@@ -180,14 +184,20 @@ def build_genai_client(api_key: str, timeout_ms: int = DEFAULT_TIMEOUT_MS) -> An
 
     http_opts = None
     try:
+        opt_kwargs: Dict[str, Any] = {"timeout": eff_timeout}
+        if eff_ver:
+            opt_kwargs["api_version"] = eff_ver
         retry_cls = getattr(types, "HttpRetryOptions", None)
         if retry_cls is not None:
-            http_opts = types.HttpOptions(
-                timeout=eff_timeout,
-                retry_options=retry_cls(attempts=1),
-            )
+            try:
+                http_opts = types.HttpOptions(
+                    retry_options=retry_cls(attempts=1),
+                    **opt_kwargs,
+                )
+            except Exception:
+                http_opts = types.HttpOptions(**opt_kwargs)
         else:
-            http_opts = types.HttpOptions(timeout=eff_timeout)
+            http_opts = types.HttpOptions(**opt_kwargs)
     except Exception:
         http_opts = None
 
