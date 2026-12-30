@@ -255,17 +255,31 @@ def _roi_score(patch: Image.Image, side_frac: float) -> float:
         dtype=np.float32,
     )
     macro_std = float(np.std(macro))
-    p01, p50, p99 = np.percentile(gray, [1, 50, 99])
+    p01, p05, p50, p95, p99 = np.percentile(gray, [1, 5, 50, 95, 99])
     dark_tail_asym = float((p50 - p01) - (p99 - p50))
+    # Detecta pliegues/dobleces diagonales: caídas oscuras o gradientes a escala media muy por encima de la trama
+    low_blur = gaussian_blur_float(gray, 2.5)
+    dark_dip = float(np.maximum(0.0, p50 - low_blur.min()))
+    mid_grad = np.hypot(
+        np.pad(np.diff(low_blur, axis=1), ((0, 0), (0, 1)), mode="edge"),
+        np.pad(np.diff(low_blur, axis=0), ((0, 1), (0, 0)), mode="edge"),
+    )
+    crease_peak = float(np.percentile(mid_grad, 99))
+    crease_med = float(np.percentile(mid_grad, 50))
+    crease_spike = max(0.0, crease_peak - crease_med * 3.0)
     clip_frac = float(np.mean(np.max(small, axis=2) >= 248.0))
     energy = float(np.mean(np.abs(np.diff(gray, axis=1))) + np.mean(np.abs(np.diff(gray, axis=0))))
+    span_asym = max(0.0, (p50 - p05) - (p95 - p50))
     return (
-        quad_spread * 1.4
-        + macro_std * 0.8
-        + max(0.0, dark_tail_asym - 6.0) * 0.9
+        quad_spread * 1.6
+        + macro_std * 1.4
+        + max(0.0, dark_tail_asym - 4.0) * 1.5
+        + max(0.0, dark_dip - 12.0) * 2.2
+        + max(0.0, crease_spike - 2.5) * 4.0
+        + max(0.0, span_asym - 3.0) * 1.2
         + clip_frac * 80.0
-        - min(energy, 8.0) * 0.5
-        - side_frac * 6.0
+        - min(energy, 8.0) * 0.4
+        - side_frac * 5.0
     )
 
 
@@ -277,10 +291,14 @@ def _extract_roi_from_image(base: Image.Image) -> Tuple[Image.Image, Tuple[int, 
         return stripped, (bx0, by0, bx1, by1)
 
     best: Optional[Tuple[float, Tuple[int, int, int, int]]] = None
-    for side_frac in (0.65, 0.55, 0.45):
+    for side_frac in (0.65, 0.55, 0.45, 0.36, 0.30):
         side = max(32, int(round(min(sw, sh) * side_frac)))
-        xs = sorted({int(round(v)) for v in np.linspace(0, sw - side, 3)})
-        ys = sorted({int(round(v)) for v in np.linspace(0, sh - side, 4)})
+        if side > min(sw, sh):
+            continue
+        nx = 5 if side_frac <= 0.45 else 4
+        ny = 6 if side_frac <= 0.45 else 4
+        xs = sorted({int(round(v)) for v in np.linspace(0, sw - side, nx)})
+        ys = sorted({int(round(v)) for v in np.linspace(0, sh - side, ny)})
         for y0 in ys:
             for x0 in xs:
                 x1, y1 = x0 + side, y0 + side
