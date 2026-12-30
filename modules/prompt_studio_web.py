@@ -148,7 +148,7 @@ def render_prompt_studio_web() -> None:
         st.session_state["sku_input_web"] = ""
         st.session_state["field_tipo_web"] = ""
         st.session_state["field_medidas_web"] = ""
-        st.session_state["field_sku_col_z_web"] = ""
+        st.session_state["field_sku_col_aa_web"] = ""
 
     release_drag_only_uploader_guard()
 

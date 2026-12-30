@@ -1602,7 +1602,7 @@ def _clear_v9_form_state(ck: int) -> None:
         "sku_input_v9",
         "field_tipo_v9",
         "field_medidas_v9",
-        "field_sku_col_z_v9",
+        "field_sku_col_aa_v9",
         "sku_loaded_data_v9",
         "sku_last_searched_v9",
         "v7_last_photo_stem",
@@ -1814,7 +1814,7 @@ def render_prompt_studio_v9() -> None:
         st.session_state["sku_input_v9"] = ""
         st.session_state["field_tipo_v9"] = ""
         st.session_state["field_medidas_v9"] = ""
-        st.session_state["field_sku_col_z_v9"] = ""
+        st.session_state["field_sku_col_aa_v9"] = ""
 
     st.markdown(
         """
